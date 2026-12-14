@@ -181,8 +181,8 @@ function makeOffers(
   };
 
   return {
-    pin_brut: build('pin_brut', 'PIN18', 'Tablette pin massif brut noueux 2500×450×18 mm', 2500, 450, 18, 17.9),
-    sapin_epicea: build('sapin_epicea', 'SAP18', 'Panneau épicéa lamellé-collé 2500×500×18 mm', 2500, 500, 18, 19.5),
+    pin_brut: build('pin_brut', 'PIN18', 'Tablette pin massif brut noueux 2500×600×18 mm', 2500, 600, 18, 23.9),
+    sapin_epicea: build('sapin_epicea', 'SAP18', 'Panneau épicéa lamellé-collé 2500×600×18 mm', 2500, 600, 18, 22.9),
     chene_massif: build('chene_massif', 'CHE20', 'Panneau chêne massif abouté A/B 2400×600×20 mm', 2400, 600, 20, 79.9),
     noyer_massif: build('noyer_massif', 'NOY20', 'Plan noyer européen lamellé 2400×600×20 mm', 2400, 600, 20, 114.0),
     contreplaque_bouleau: build('contreplaque_bouleau', 'CPB15', 'Panneau contreplaqué bouleau 2500×1250×15 mm', 2500, 1250, 15, 68.5),

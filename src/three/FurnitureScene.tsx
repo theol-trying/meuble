@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Eye, EyeOff, Layers, Maximize2, Play, RotateCcw, Square, Sun } from 'lucide-react';
+import { Eye, EyeOff, Home, Layers, Maximize2, Play, RotateCcw, Smartphone, Square, Sun } from 'lucide-react';
 import { getEffectiveModuleDims } from '../core/engine';
-import type { FurnitureConfig, MaterialId, ModuleConfig } from '../core/types';
+import type { FurnitureConfig, MaterialId, ModuleConfig, RoomContextConfig } from '../core/types';
+import { generateGlbBlob, generateUsdzBlob } from './exporters';
 import {
   buildFurnitureMaterial,
   createContactShadowTexture,
@@ -15,12 +16,23 @@ import {
 export type CameraPreset = 'isometric' | 'perspective' | 'front' | 'top';
 export type LightingPreset = 'daylight' | 'warm_evening' | 'gallery';
 
+export interface SceneExportHandlers {
+  exportGlb: () => Promise<Blob>;
+  exportUsdz: () => Promise<Blob>;
+  launchWebXr: () => Promise<string>;
+}
+
 interface FurnitureSceneProps {
   config: FurnitureConfig;
   selectedModuleId: string;
   onSelectModule: (moduleId: string) => void;
   showDimensions: boolean;
   onToggleDimensions: () => void;
+  roomContext: RoomContextConfig;
+  onToggleRoom: () => void;
+  arPanelOpen: boolean;
+  onToggleArPanel: () => void;
+  onRegisterExportHandlers?: (handlers: SceneExportHandlers | null) => void;
 }
 
 interface AnimatedPivot {
@@ -98,6 +110,11 @@ export function FurnitureScene({
   onSelectModule,
   showDimensions,
   onToggleDimensions,
+  roomContext,
+  onToggleRoom,
+  arPanelOpen,
+  onToggleArPanel,
+  onRegisterExportHandlers,
 }: FurnitureSceneProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraPreset>('isometric');
@@ -115,6 +132,7 @@ export function FurnitureScene({
     config,
     selectedModuleId,
     showDimensions,
+    roomContext,
     cameraMode,
     lightingMode,
     openModules,
@@ -125,6 +143,7 @@ export function FurnitureScene({
     config,
     selectedModuleId,
     showDimensions,
+    roomContext,
     cameraMode,
     lightingMode,
     openModules,
@@ -141,6 +160,9 @@ export function FurnitureScene({
     applyLightingPreset: (preset: LightingPreset) => void;
     triggerRender: () => void;
     resetView: () => void;
+    exportGlb: () => Promise<Blob>;
+    exportUsdz: () => Promise<Blob>;
+    launchWebXr: () => Promise<string>;
   } | null>(null);
 
   const toggleSingleModuleOpen = (moduleId: string) => {
@@ -294,12 +316,29 @@ export function FurnitureScene({
     contactShadow.position.y = 0.002;
     scene.add(contactShadow);
 
-    // Dynamic furniture container & caches
+    // Dynamic furniture & architectural room containers
+    const roomGroup = new THREE.Group();
+    scene.add(roomGroup);
+
     const furnitureGroup = new THREE.Group();
     scene.add(furnitureGroup);
 
     const dimensionsGroup = new THREE.Group();
     scene.add(dimensionsGroup);
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xf0ede6,
+      roughness: 0.92,
+      metalness: 0.01,
+    });
+    const baseboardMat = new THREE.MeshStandardMaterial({
+      color: 0xfafaf8,
+      roughness: 0.65,
+      metalness: 0.02,
+    });
+    const windowSkyMat = new THREE.MeshBasicMaterial({
+      color: 0xdbeafe,
+    });
 
     const materialCache = new Map<MaterialId, ProceduralMaterialSet>();
 
@@ -571,6 +610,7 @@ export function FurnitureScene({
     }
 
     function rebuildFurniture() {
+      clearDynamicGroup(roomGroup);
       clearDynamicGroup(furnitureGroup);
       clearDynamicGroup(dimensionsGroup);
       createdGeometries.forEach((g) => g.dispose());
@@ -583,6 +623,7 @@ export function FurnitureScene({
       clickableProxies = [];
 
       const cfg = stateRef.current.config;
+      const room = stateRef.current.roomContext;
       const visMat = buildFurnitureMaterial(cfg.visibleMaterialId, maxAniso, materialCache);
       const frontMat = buildFurnitureMaterial(cfg.frontMaterialId, maxAniso, materialCache);
       const hidMat = buildFurnitureMaterial(cfg.hiddenMaterialId, maxAniso, materialCache);
@@ -604,7 +645,75 @@ export function FurnitureScene({
       const baseH = cfg.baseStyle === 'suspendu' ? 0.22 : cfg.baseHeightMm * MM;
       let cursorX = -totalW / 2;
 
+      const furnOffsetX = room.enabled ? room.furnitureOffsetXMm * MM : 0;
+      const furnOffsetZ = room.enabled && cfg.baseStyle !== 'suspendu' ? room.baseboardDepthMm * MM : 0;
+      furnitureGroup.position.set(furnOffsetX, 0, furnOffsetZ);
+      dimensionsGroup.position.set(furnOffsetX, 0, furnOffsetZ);
+
+      // Build architectural room context (wall, baseboard, window, electrical outlets) when active
+      if (room.enabled) {
+        const wallW = room.wallWidthMm * MM;
+        const wallH = room.wallHeightMm * MM;
+        const wallZ = -maxD / 2 - 0.04;
+        wallMat.color.set(room.wallColorHex || '#f0ede6');
+
+        const backWall = makeBox(wallW, wallH, 0.08, wallMat, false);
+        backWall.position.set(0, wallH / 2, wallZ);
+        roomGroup.add(backWall);
+
+        // Side corner stub to anchor perspective
+        const leftReturn = makeBox(0.08, wallH, maxD + 0.85, wallMat, false);
+        leftReturn.position.set(-wallW / 2 - 0.04, wallH / 2, (maxD + 0.85) / 2 + wallZ - 0.04);
+        roomGroup.add(leftReturn);
+
+        // Wall baseboard
+        if (room.baseboardHeightMm > 0 && room.baseboardDepthMm > 0) {
+          const bbH = room.baseboardHeightMm * MM;
+          const bbD = room.baseboardDepthMm * MM;
+          const baseboard = makeBox(wallW, bbH, bbD, baseboardMat, true);
+          baseboard.position.set(0, bbH / 2, -maxD / 2 + bbD / 2);
+          roomGroup.add(baseboard);
+        }
+
+        // Architectural window with frame & sill
+        if (room.windowEnabled) {
+          const winW = room.windowWidthMm * MM;
+          const winH = room.windowHeightMm * MM;
+          const winX = room.windowXMm * MM;
+          const winCenterY = room.windowSillHeightMm * MM + winH / 2;
+          const winZ = -maxD / 2 + 0.004;
+
+          const frameT = 0.055;
+          const topBar = makeBox(winW, frameT, 0.04, baseboardMat);
+          topBar.position.set(winX, winCenterY + winH / 2 - frameT / 2, winZ);
+          const sill = makeBox(winW + 0.08, 0.032, 0.09, baseboardMat);
+          sill.position.set(winX, room.windowSillHeightMm * MM, winZ + 0.02);
+          const leftBar = makeBox(frameT, winH, 0.04, baseboardMat);
+          leftBar.position.set(winX - winW / 2 + frameT / 2, winCenterY, winZ);
+          const rightBar = makeBox(frameT, winH, 0.04, baseboardMat);
+          rightBar.position.set(winX + winW / 2 - frameT / 2, winCenterY, winZ);
+          const mullion = makeBox(0.035, winH - frameT, 0.03, baseboardMat);
+          mullion.position.set(winX, winCenterY, winZ);
+          const skyBacking = makeBox(winW - frameT * 1.4, winH - frameT * 1.4, 0.008, windowSkyMat, false);
+          skyBacking.position.set(winX, winCenterY, winZ - 0.008);
+          roomGroup.add(topBar, sill, leftBar, rightBar, mullion, skyBacking);
+        }
+
+        // Wall electrical outlets (82x82 mm standard French flush boxes)
+        for (const outlet of room.outlets) {
+          const ox = outlet.xMm * MM;
+          const oy = outlet.yMm * MM;
+          const oz = -maxD / 2 + 0.008;
+          const plate = makeBox(0.085, 0.085, 0.012, baseboardMat, false);
+          plate.position.set(ox, oy, oz);
+          const innerRing = makeBox(0.046, 0.046, 0.014, blackSteelMat, false);
+          innerRing.position.set(ox, oy, oz + 0.002);
+          roomGroup.add(plate, innerRing);
+        }
+      }
+
       // Ground contact shadow sizing
+      contactShadow.position.set(furnOffsetX, 0.002, furnOffsetZ);
       contactShadow.scale.set(totalW + 0.55, maxD + 0.55, 1);
 
       // Base / Plinth / Legs
@@ -980,13 +1089,14 @@ export function FurnitureScene({
           modGroup.add(outline);
         }
 
-        // Invisible clickable proxy for raycasting
+        // Invisible clickable proxy for raycasting (ignored in GLB/USDZ exports)
         const proxyGeo = new THREE.BoxGeometry(w, h, d);
         createdGeometries.push(proxyGeo);
         const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
         const proxy = new THREE.Mesh(proxyGeo, proxyMat);
         proxy.position.set(modCenterX, modCenterY, modCenterZ);
         proxy.userData.moduleId = mod.id;
+        proxy.userData.isRaycastProxy = true;
         furnitureGroup.add(proxy);
         clickableProxies.push(proxy);
 
@@ -1360,10 +1470,33 @@ export function FurnitureScene({
       resetView: () => {
         applyCameraPreset(stateRef.current.cameraMode);
       },
+      exportGlb: () => generateGlbBlob(furnitureGroup),
+      exportUsdz: () => generateUsdzBlob(furnitureGroup),
+      launchWebXr: async () => {
+        const navXr = (navigator as Navigator & { xr?: { isSessionSupported?: (mode: string) => Promise<boolean>; requestSession?: (mode: string, opts?: unknown) => Promise<XRSession> } }).xr;
+        if (!navXr || typeof navXr.isSessionSupported !== 'function') {
+          return 'WebXR non disponible sur ce navigateur bureau. Téléchargez le fichier .GLB (Android) ou .USDZ (iPhone AR Quick Look) ci-dessus pour visualiser le meuble à l’échelle 1:1 dans votre pièce.';
+        }
+        const supported = await navXr.isSessionSupported('immersive-ar');
+        if (!supported || typeof navXr.requestSession !== 'function') {
+          return 'La caméra AR WebXR immersive-ar nécessite un smartphone Android Chrome compatible ARCore ou un casque XR. Utilisez .USDZ sur iOS ou .GLB sur Android.';
+        }
+        renderer.xr.enabled = true;
+        const session = await navXr.requestSession('immersive-ar', { optionalFeatures: ['hit-test', 'local-floor'] });
+        await renderer.xr.setSession(session);
+        return 'Session WebXR AR 1:1 active.';
+      },
     };
+
+    onRegisterExportHandlers?.({
+      exportGlb: () => sceneApiRef.current!.exportGlb(),
+      exportUsdz: () => sceneApiRef.current!.exportUsdz(),
+      launchWebXr: () => sceneApiRef.current!.launchWebXr(),
+    });
 
     return () => {
       disposed = true;
+      onRegisterExportHandlers?.(null);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
@@ -1384,6 +1517,9 @@ export function FurnitureScene({
       contactGeo.dispose();
       contactMat.dispose();
       contactTex.dispose();
+      wallMat.dispose();
+      baseboardMat.dispose();
+      windowSkyMat.dispose();
       brassMat.dispose();
       blackSteelMat.dispose();
       brushedNickelMat.dispose();
@@ -1396,10 +1532,10 @@ export function FurnitureScene({
     };
   }, []);
 
-  // Trigger 3D rebuild whenever furniture geometry, materials, selection, or dimensions change
+  // Trigger 3D rebuild whenever furniture geometry, materials, selection, room context, or dimensions change
   useEffect(() => {
     sceneApiRef.current?.rebuildFurniture();
-  }, [config, selectedModuleId, showDimensions]);
+  }, [config, selectedModuleId, showDimensions, roomContext]);
 
   useEffect(() => {
     sceneApiRef.current?.triggerRender();
@@ -1446,7 +1582,7 @@ export function FurnitureScene({
       </div>
 
       {/* Collapsible Bottom Control Dock inside 3D Viewport */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center max-w-[97%] w-auto">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-max max-w-[calc(100%-20px)]">
         <button
           type="button"
           onClick={() => setDockCollapsed((c) => !c)}
@@ -1587,6 +1723,37 @@ export function FurnitureScene({
                     ? 'Soir'
                     : 'Galerie'}
               </span>
+            </button>
+
+            {/* Room interior & AR 1:1 toggles */}
+            <button
+              type="button"
+              onClick={onToggleRoom}
+              aria-pressed={roomContext.enabled}
+              data-testid="btn-toggle-room"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                roomContext.enabled
+                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+              }`}
+            >
+              <Home className="w-3 h-3" />
+              <span>Pièce</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleArPanel}
+              aria-pressed={arPanelOpen}
+              data-testid="btn-toggle-ar"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                arPanelOpen
+                  ? 'bg-zinc-900 text-white border-zinc-900'
+                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+              }`}
+            >
+              <Smartphone className="w-3 h-3" />
+              <span>AR / GLB</span>
             </button>
 
             <button

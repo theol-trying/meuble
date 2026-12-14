@@ -1,0 +1,362 @@
+import { AlertTriangle, CheckCircle2, Download, Home, Plus, Smartphone, Trash2 } from 'lucide-react';
+import { clampMm } from '../core/engine';
+import type { RoomCollisionWarning, RoomContextConfig } from '../core/types';
+
+interface RoomAndArBarProps {
+  roomContext: RoomContextConfig;
+  onChangeRoomContext: (updater: (prev: RoomContextConfig) => RoomContextConfig) => void;
+  collisions: RoomCollisionWarning[];
+  arModalOpen: boolean;
+  onCloseArModal: () => void;
+  onExportGlb: () => Promise<void>;
+  onExportUsdz: () => Promise<void>;
+  onLaunchWebXr: () => Promise<void>;
+  usdzUrl: string | null;
+  exportBusy: boolean;
+  arStatusMessage: string | null;
+  webXrSupported: boolean;
+  readOnly?: boolean;
+}
+
+export function RoomAndArBar({
+  roomContext,
+  onChangeRoomContext,
+  collisions,
+  arModalOpen,
+  onCloseArModal,
+  onExportGlb,
+  onExportUsdz,
+  onLaunchWebXr,
+  usdzUrl,
+  exportBusy,
+  arStatusMessage,
+  webXrSupported,
+  readOnly = false,
+}: RoomAndArBarProps) {
+  if (!roomContext.enabled && !arModalOpen) return null;
+
+  const addOutlet = () => {
+    if (readOnly || roomContext.outlets.length >= 6) return;
+    onChangeRoomContext((prev) => ({
+      ...prev,
+      outlets: [
+        ...prev.outlets,
+        {
+          id: `outlet-${Date.now().toString(36)}`,
+          label: `Prise ${prev.outlets.length + 1}`,
+          xMm: 0,
+          yMm: 320,
+        },
+      ],
+    }));
+  };
+
+  return (
+    <div className="space-y-3 no-print">
+      {/* Room Interior Parametric Panel */}
+      {roomContext.enabled && (
+        <div
+          data-testid="room-context-panel"
+          className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Home className="w-4 h-4 text-zinc-700" />
+              <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+                Gabarit Intérieur de la Pièce (Mur, Plinthe, Fenêtre &amp; Prises)
+              </h3>
+            </div>
+            <button
+              type="button"
+              disabled={readOnly}
+              onClick={() => onChangeRoomContext((p) => ({ ...p, enabled: false }))}
+              className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            >
+              Masquer la pièce
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+            <label className="block">
+              <span className="block text-[10px] text-zinc-500 mb-0.5">Largeur mur (mm)</span>
+              <input
+                type="number"
+                disabled={readOnly}
+                step={50}
+                value={roomContext.wallWidthMm}
+                onChange={(e) =>
+                  onChangeRoomContext((p) => ({ ...p, wallWidthMm: clampMm(Number(e.target.value), 1600, 7000) }))
+                }
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-[10px] text-zinc-500 mb-0.5">Hauteur plafond (mm)</span>
+              <input
+                type="number"
+                disabled={readOnly}
+                step={50}
+                value={roomContext.wallHeightMm}
+                onChange={(e) =>
+                  onChangeRoomContext((p) => ({ ...p, wallHeightMm: clampMm(Number(e.target.value), 1800, 3800) }))
+                }
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-[10px] text-zinc-500 mb-0.5">Décalage X meuble (mm)</span>
+              <input
+                type="number"
+                disabled={readOnly}
+                step={25}
+                value={roomContext.furnitureOffsetXMm}
+                onChange={(e) =>
+                  onChangeRoomContext((p) => ({
+                    ...p,
+                    furnitureOffsetXMm: Math.max(-2000, Math.min(2000, Math.round(Number(e.target.value) || 0))),
+                  }))
+                }
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+              />
+            </label>
+            <label className="block">
+              <span className="block text-[10px] text-zinc-500 mb-0.5">Plinthe H / P (mm)</span>
+              <div className="flex gap-1">
+                <input
+                  type="number"
+                  disabled={readOnly}
+                  value={roomContext.baseboardHeightMm}
+                  aria-label="Hauteur plinthe murale en mm"
+                  onChange={(e) =>
+                    onChangeRoomContext((p) => ({
+                      ...p,
+                      baseboardHeightMm: clampMm(Number(e.target.value), 0, 250),
+                    }))
+                  }
+                  className="w-1/2 px-1.5 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                />
+                <input
+                  type="number"
+                  disabled={readOnly}
+                  value={roomContext.baseboardDepthMm}
+                  aria-label="Épaisseur plinthe murale en mm"
+                  onChange={(e) =>
+                    onChangeRoomContext((p) => ({
+                      ...p,
+                      baseboardDepthMm: clampMm(Number(e.target.value), 0, 45),
+                    }))
+                  }
+                  className="w-1/2 px-1.5 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                />
+              </div>
+            </label>
+            <label className="block">
+              <span className="block text-[10px] text-zinc-500 mb-0.5">Allège fenêtre (mm)</span>
+              <input
+                type="number"
+                disabled={readOnly || !roomContext.windowEnabled}
+                step={20}
+                value={roomContext.windowSillHeightMm}
+                onChange={(e) =>
+                  onChangeRoomContext((p) => ({
+                    ...p,
+                    windowSillHeightMm: clampMm(Number(e.target.value), 300, 2100),
+                  }))
+                }
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md disabled:opacity-50"
+              />
+            </label>
+            <div className="flex items-end">
+              <label className="flex items-center gap-2 w-full px-2.5 py-1.5 border border-zinc-200 rounded-md bg-zinc-50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={readOnly}
+                  checked={roomContext.windowEnabled}
+                  onChange={(e) =>
+                    onChangeRoomContext((p) => ({ ...p, windowEnabled: e.target.checked }))
+                  }
+                />
+                <span>Fenêtre 3D</span>
+              </label>
+            </div>
+          </div>
+
+          {/* Wall Outlets Editor */}
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-100">
+            <span className="text-[11px] font-semibold text-zinc-700">Prises murales :</span>
+            {roomContext.outlets.map((outlet) => (
+              <div
+                key={outlet.id}
+                className="flex items-center gap-1.5 text-[11px] bg-zinc-50 border border-zinc-200 rounded-lg px-2 py-1"
+              >
+                <span className="font-medium text-zinc-800">{outlet.label}</span>
+                <span className="text-zinc-400">X</span>
+                <input
+                  type="number"
+                  disabled={readOnly}
+                  step={20}
+                  value={outlet.xMm}
+                  aria-label={`Position X ${outlet.label}`}
+                  onChange={(e) =>
+                    onChangeRoomContext((p) => ({
+                      ...p,
+                      outlets: p.outlets.map((o) =>
+                        o.id === outlet.id ? { ...o, xMm: Number(e.target.value) || 0 } : o,
+                      ),
+                    }))
+                  }
+                  className="w-14 px-1 py-0.5 font-mono bg-white border border-zinc-300 rounded text-right"
+                />
+                <span className="text-zinc-400">Y</span>
+                <input
+                  type="number"
+                  disabled={readOnly}
+                  step={20}
+                  value={outlet.yMm}
+                  aria-label={`Hauteur Y ${outlet.label}`}
+                  onChange={(e) =>
+                    onChangeRoomContext((p) => ({
+                      ...p,
+                      outlets: p.outlets.map((o) =>
+                        o.id === outlet.id ? { ...o, yMm: clampMm(Number(e.target.value), 100, 2200) } : o,
+                      ),
+                    }))
+                  }
+                  className="w-14 px-1 py-0.5 font-mono bg-white border border-zinc-300 rounded text-right"
+                />
+                {!readOnly && (
+                  <button
+                    type="button"
+                    aria-label={`Supprimer ${outlet.label}`}
+                    onClick={() =>
+                      onChangeRoomContext((p) => ({
+                        ...p,
+                        outlets: p.outlets.filter((o) => o.id !== outlet.id),
+                      }))
+                    }
+                    className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={addOutlet}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-zinc-200 rounded-lg hover:bg-zinc-100 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Ajouter prise</span>
+              </button>
+            )}
+          </div>
+
+          {/* Collision Checks */}
+          {collisions.length > 0 ? (
+            <div
+              data-testid="room-collision-warnings"
+              className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-1 text-xs text-amber-950"
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
+                <span>Contrôle d’encombrement pièce ({collisions.length}) :</span>
+              </div>
+              {collisions.map((c) => (
+                <div key={c.id} className={c.severity === 'error' ? 'text-red-800 font-medium' : ''}>
+                  • {c.message}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 text-xs text-emerald-800 bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Aucun conflit détecté entre ouvrants, fenêtre, prises et plinthe murale.</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* AR 1:1 & .GLB / .USDZ Export Drawer */}
+      {arModalOpen && (
+        <div
+          data-testid="ar-export-panel"
+          className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-zinc-700" />
+              <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+                Réalité Augmentée à l’échelle 1:1 (WebXR, Android .GLB &amp; iOS .USDZ)
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={onCloseArModal}
+              className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            >
+              Fermer
+            </button>
+          </div>
+
+          <p className="text-xs text-zinc-600">
+            Exportez le modèle 3D exact au millimètre (1 unité = 1 mètre) pour le poser à taille réelle dans votre salon via smartphone iPhone (AR Quick Look) ou Android (WebXR / Scene Viewer).
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={exportBusy}
+              onClick={() => void onExportGlb()}
+              data-testid="btn-export-glb"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Télécharger .GLB (Android / Web 3D)</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportBusy}
+              onClick={() => void onExportUsdz()}
+              data-testid="btn-export-usdz"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 disabled:opacity-60 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Générer .USDZ (iPhone / iPad AR)</span>
+            </button>
+
+            {usdzUrl && (
+              <a
+                rel="ar"
+                href={usdzUrl}
+                download="meuble-atelier-1-1.usdz"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700"
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>Ouvrir Apple AR Quick Look</span>
+              </a>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void onLaunchWebXr()}
+              data-testid="btn-launch-webxr"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>{webXrSupported ? 'Démarrer session WebXR 1:1' : 'Tester compatibilité WebXR'}</span>
+            </button>
+          </div>
+
+          {arStatusMessage && (
+            <div className="text-xs text-zinc-700 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2">
+              {arStatusMessage}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

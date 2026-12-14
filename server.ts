@@ -4,8 +4,21 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildCutList, calculateProjectCost, computeStructuralChecks, validateConstraints } from './src/core/engine.ts';
-import type { FurnitureConfig, SupplierId } from './src/core/types.ts';
-import { getSuppliersData } from './src/server/supplierService.ts';
+import type { FurnitureConfig, SavedProject, SupplierId } from './src/core/types.ts';
+import {
+  createShareSnapshot,
+  deleteProjectById,
+  getShareSnapshot,
+  listProjects,
+  upsertProject,
+} from './src/server/projectStore.ts';
+import {
+  applyMerchantCsvFeed,
+  enqueueSupplierRefreshJob,
+  getRefreshJob,
+  getStoresForPostalCode,
+  getSuppliersData,
+} from './src/server/supplierService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +28,7 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'atelier-modul-3d', timestamp: new Date().toISOString() });
@@ -24,12 +37,91 @@ async function startServer() {
   app.get('/api/suppliers/prices', async (req, res) => {
     try {
       const refresh = req.query.refresh === '1';
-      const data = await getSuppliersData(refresh);
+      const postalCode = typeof req.query.postalCode === 'string' ? req.query.postalCode : undefined;
+      const data = await getSuppliersData(refresh, postalCode);
       res.json(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erreur récupération tarifs';
       res.status(500).json({ error: message });
     }
+  });
+
+  app.get('/api/suppliers/stores', (req, res) => {
+    const postalCode = typeof req.query.postalCode === 'string' ? req.query.postalCode : '75013';
+    res.json(getStoresForPostalCode(postalCode));
+  });
+
+  app.post('/api/suppliers/queue-refresh', (req, res) => {
+    const postalCode = typeof req.body?.postalCode === 'string' ? req.body.postalCode : '75013';
+    const storeId = typeof req.body?.storeId === 'string' ? req.body.storeId : undefined;
+    const job = enqueueSupplierRefreshJob(postalCode, storeId);
+    res.status(202).json(job);
+  });
+
+  app.get('/api/suppliers/queue-status/:jobId', (req, res) => {
+    const job = getRefreshJob(req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Job introuvable' });
+      return;
+    }
+    res.json(job);
+  });
+
+  app.post('/api/suppliers/import-feed', async (req, res) => {
+    const supplierId = req.body?.supplierId as SupplierId | undefined;
+    const csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
+    const postalCode = typeof req.body?.postalCode === 'string' ? req.body.postalCode : undefined;
+    if (!supplierId || !csvText) {
+      res.status(400).json({ error: 'supplierId et csvText requis' });
+      return;
+    }
+    const result = applyMerchantCsvFeed(supplierId, csvText);
+    const updatedData = await getSuppliersData(false, postalCode);
+    res.json({ ...result, data: updatedData });
+  });
+
+  app.get('/api/projects', (req, res) => {
+    const ownerId = typeof req.query.ownerId === 'string' ? req.query.ownerId : undefined;
+    res.json({ projects: listProjects(ownerId) });
+  });
+
+  app.post('/api/projects', (req, res) => {
+    const project = req.body?.project as SavedProject | undefined;
+    if (!project || !project.id || !project.config || !Array.isArray(project.config.modules)) {
+      res.status(400).json({ error: 'Projet invalide' });
+      return;
+    }
+    const saved = upsertProject(project);
+    res.json({ project: saved });
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    const deleted = deleteProjectById(req.params.id);
+    res.json({ deleted });
+  });
+
+  app.post('/api/shares', (req, res) => {
+    const { title, authorName, config, roomContext } = req.body ?? {};
+    if (!config || !Array.isArray(config.modules)) {
+      res.status(400).json({ error: 'Configuration partage invalide' });
+      return;
+    }
+    const snapshot = createShareSnapshot({
+      title: typeof title === 'string' && title.trim() ? title.trim() : config.projectName || 'Projet partagé',
+      authorName: typeof authorName === 'string' && authorName.trim() ? authorName.trim() : 'Atelier Modul’3D',
+      config,
+      roomContext,
+    });
+    res.json({ snapshot });
+  });
+
+  app.get('/api/shares/:shareId', (req, res) => {
+    const snap = getShareSnapshot(req.params.shareId);
+    if (!snap) {
+      res.status(404).json({ error: 'Lien de partage introuvable' });
+      return;
+    }
+    res.json({ snapshot: snap });
   });
 
   app.post('/api/estimate', async (req, res) => {

@@ -76,6 +76,31 @@ input[type="range"].studio-slider::-moz-range-thumb {
     break-before: auto !important;
     page-break-before: auto !important;
   }
+  body[data-print-mode="templates"] #studio-3d,
+  body[data-print-mode="templates"] #tarifs-tiers,
+  body[data-print-mode="templates"] #debit-planches,
+  body[data-print-mode="templates"] #section-commande-decoupe,
+  body[data-print-mode="templates"] #section-notice-ikea {
+    display: none !important;
+  }
+  body[data-print-mode="templates"] main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  body[data-print-mode="templates"] #section-gabarits-1-1 {
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body[data-print-mode="templates"] .gabarit-a4-page {
+    width: 210mm !important;
+    max-width: none !important;
+    height: 297mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
   .print-break-inside-avoid {
     break-inside: avoid;
     page-break-inside: avoid;
@@ -83,5 +108,16 @@ input[type="range"].studio-slider::-moz-range-thumb {
   .print-page-break {
     break-before: page;
     page-break-before: always;
+  }
+}
+
+@page templateA4 {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  body[data-print-mode="templates"] .gabarit-a4-page {
+    page: templateA4;
   }
 }

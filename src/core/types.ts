@@ -277,3 +277,137 @@ export interface CostBreakdown {
   estimatedWeightKg: number;
   packedBoards: PackedBoard[];
 }
+
+export interface ManualPieceOverride {
+  boardIndex: number;
+  xMm: number;
+  yMm: number;
+  rotated: boolean;
+}
+
+export interface PlacedCutPiece {
+  uid: string;
+  code: string;
+  label: string;
+  zone: 'visible' | 'front' | 'hidden';
+  materialId: MaterialId;
+  thicknessMm: number;
+  boardIndex: number;
+  xMm: number;
+  yMm: number;
+  lengthMm: number;
+  widthMm: number;
+  rotated: boolean;
+  grainLocked: boolean;
+  hasCollision: boolean;
+  outOfBounds: boolean;
+}
+
+export interface BoardLayout {
+  boardIndex: number;
+  zone: 'visible' | 'front' | 'hidden';
+  materialId: MaterialId;
+  materialName: string;
+  boardLengthMm: number;
+  boardWidthMm: number;
+  thicknessMm: number;
+  usedAreaRatio: number;
+  wasteAreaRatio: number;
+  pieces: PlacedCutPiece[];
+}
+
+export type StockStatus = 'in_stock' | 'low_stock' | 'on_order';
+
+export interface StoreStockInfo {
+  status: StockStatus;
+  qtyAvailable: number;
+  delayLabel: string;
+}
+
+export interface LocalStoreProfile {
+  storeId: string;
+  supplierId: SupplierId;
+  supplierName: string;
+  storeName: string;
+  city: string;
+  postalCode: string;
+  distanceKm: number;
+  priceMultiplier: number;
+  pickupDelay: string;
+  stockByMaterial: Record<MaterialId, StoreStockInfo>;
+}
+
+export interface RefreshQueueJob {
+  jobId: string;
+  postalCode: string;
+  storeId?: string;
+  status: 'queued' | 'running' | 'completed';
+  progressPercent: number;
+  totalTasks: number;
+  completedTasks: number;
+  startedAtIso: string;
+  completedAtIso?: string;
+  notes: string[];
+}
+
+export interface RoomOutlet {
+  id: string;
+  label: string;
+  xMm: number;
+  yMm: number;
+}
+
+export interface RoomContextConfig {
+  enabled: boolean;
+  wallWidthMm: number;
+  wallHeightMm: number;
+  wallColorHex: string;
+  baseboardHeightMm: number;
+  baseboardDepthMm: number;
+  furnitureOffsetXMm: number;
+  windowEnabled: boolean;
+  windowXMm: number;
+  windowSillHeightMm: number;
+  windowWidthMm: number;
+  windowHeightMm: number;
+  outlets: RoomOutlet[];
+}
+
+export interface RoomCollisionWarning {
+  id: string;
+  severity: 'warning' | 'error';
+  moduleId?: string;
+  message: string;
+}
+
+export type ProjectCategory = 'banc_tv' | 'bibliotheque' | 'dressing' | 'buffet' | 'sur_mesure';
+
+export interface AtelierUserProfile {
+  id: string;
+  displayName: string;
+  email: string;
+  roleLabel: string;
+}
+
+export interface SavedProject {
+  id: string;
+  ownerId: string;
+  category: ProjectCategory;
+  name: string;
+  description: string;
+  variantLabel: string;
+  updatedAtIso: string;
+  config: FurnitureConfig;
+  roomContext?: RoomContextConfig;
+}
+
+export interface SharedProjectSnapshot {
+  shareId: string;
+  title: string;
+  authorName: string;
+  createdAtIso: string;
+  readOnly: true;
+  config: FurnitureConfig;
+  roomContext?: RoomContextConfig;
+}
+

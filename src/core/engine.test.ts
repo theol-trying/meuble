@@ -9,7 +9,10 @@ import {
   distributeTotalWidthMm,
   validateConstraints,
 } from './engine.ts';
+import { computeModuleDrillingPlans, generate1To1DrillingSvg } from './drilling.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
+import { computeInteractiveNesting, generateNestingDxf, generateNestingSvg } from './nesting.ts';
+import { createDefaultRoomContext, evaluateRoomCollisions } from './roomCollision.ts';
 
 test('default config sums to 2600 mm and has zero constraint violations', () => {
   const cfg = createDefaultConfig();
@@ -111,4 +114,69 @@ test('computeHardwareBom returns exact tools, screws, dowels, hinges, struts, an
   assert.equal(bom.ledKitsCount, 1); // Mod 3 ledStrip
   assert.ok(bom.tools.some((t) => t.includes('35 mm')));
 });
+
+test('interactive CNC nesting enforces grainLock, flags manual overlaps, and builds valid SVG + DXF', () => {
+  const cfg = createDefaultConfig();
+  const cutList = buildCutList(cfg);
+  const supplier = SUPPLIERS_CATALOG.leroy_merlin;
+
+  const lockedBoards = computeInteractiveNesting(cfg, cutList, supplier, {
+    grainLockByZone: { visible: true, front: true, hidden: true },
+    overrides: {},
+  });
+  assert.ok(lockedBoards.length >= 2);
+  const firstPiece = lockedBoards[0].pieces[0];
+  assert.equal(firstPiece.rotated, false);
+
+  // Move two pieces onto exact same origin to verify collision detection
+  const secondPiece = lockedBoards[0].pieces[1] ?? lockedBoards[1]?.pieces[0];
+  assert.ok(secondPiece);
+  const collisionBoards = computeInteractiveNesting(cfg, cutList, supplier, {
+    grainLockByZone: { visible: true, front: true, hidden: true },
+    overrides: {
+      [firstPiece.uid]: { boardIndex: lockedBoards[0].boardIndex, xMm: 0, yMm: 0, rotated: true },
+      [secondPiece.uid]: { boardIndex: lockedBoards[0].boardIndex, xMm: 0, yMm: 0, rotated: false },
+    },
+  });
+  // Grain lock must override rotated: true back to false
+  const movedFirst = collisionBoards[0].pieces.find((p) => p.uid === firstPiece.uid);
+  assert.ok(movedFirst);
+  assert.equal(movedFirst.rotated, false);
+  assert.equal(movedFirst.hasCollision, true);
+
+  const svg = generateNestingSvg(lockedBoards, cfg.sawKerfMm);
+  assert.ok(svg.includes('<svg') && svg.includes(lockedBoards[0].materialName));
+
+  const dxf = generateNestingDxf(lockedBoards);
+  assert.ok(dxf.includes('SECTION') && dxf.includes('CUT_PIECES') && dxf.includes('EOF'));
+});
+
+test('drilling plans generate System 32, Euro Ø35 hinge cups, and 1:1 A4 physical SVG with 100mm bar', () => {
+  const cfg = createDefaultConfig();
+  const plans = computeModuleDrillingPlans(cfg);
+  assert.equal(plans.length, 3);
+  assert.ok(plans[1].hingeCups.some((h) => h.diameterMm === 35 && h.xMm === 22.5));
+  assert.ok(plans[1].system32Holes.some((h) => h.xMm === 37 && h.diameterMm === 5));
+  assert.ok(plans[0].dowelHoles.length >= 6);
+
+  const svg = generate1To1DrillingSvg(plans[1], 'hinge_35', cfg.frontThicknessMm);
+  assert.ok(svg.includes('width="210mm" height="297mm" viewBox="0 0 210 297"'));
+  assert.ok(svg.includes('width="100"'));
+});
+
+test('room collision engine flags outlet overlap without cableAccess and tall window sill interference', () => {
+  const cfg = createDefaultConfig();
+  // Remove cableAccess from module 1 so left outlet (-650 mm, H 340 mm) collides
+  cfg.modules[0].constraints.cableAccess = false;
+  cfg.defaultHeightMm = 1100;
+  const room = createDefaultRoomContext();
+  room.enabled = true;
+  room.windowEnabled = true;
+  room.windowSillHeightMm = 900;
+
+  const warnings = evaluateRoomCollisions(cfg, room);
+  assert.ok(warnings.some((w) => w.id.startsWith('outlet-')));
+  assert.ok(warnings.some((w) => w.id.startsWith('win-static-')));
+});
+
 
