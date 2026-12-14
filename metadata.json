@@ -1,0 +1,6 @@
+{
+  "name": "Atelier Modul'3D — Configurateur de Meubles Sur Mesure",
+  "description": "Configurateur paramétrique de meubles modulaires au millimètre près avec rendu 3D isométrique photoréaliste, calcul de flèche mécanique, optimisation de débit et tarifs marchands tiers en temps réel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,484 @@
+import { useRef } from 'react';
+import { Download, FileCode2, FileJson, Printer, Wrench } from 'lucide-react';
+import { computeHardwareBom, getEffectiveModuleDims } from '../core/engine';
+import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from '../core/materials';
+import type { CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
+import { IkeaStepIllustration, type IkeaStepId } from './IkeaNoticeIllustrations';
+
+interface CutlistAndNoticeSectionProps {
+  config: FurnitureConfig;
+  cutList: CutPiece[];
+  cost: CostBreakdown;
+}
+
+function triggerPrintMode(mode: 'cutlist' | 'notice' | 'all') {
+  document.body.dataset.printMode = mode;
+  const reset = () => {
+    delete document.body.dataset.printMode;
+    window.removeEventListener('afterprint', reset);
+  };
+  window.addEventListener('afterprint', reset);
+  window.print();
+  // Fallback reset if browser/headless skips afterprint
+  window.setTimeout(reset, 1500);
+}
+
+export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNoticeSectionProps) {
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+  const totalH = config.defaultHeightMm + (config.baseStyle === 'suspendu' ? 0 : config.baseHeightMm);
+  const bom = computeHardwareBom(config, cutList, cost);
+
+  const woodSupplier = SUPPLIERS_CATALOG[config.selectedSupplier] ?? SUPPLIERS_CATALOG.leroy_merlin;
+  const hwSupplier =
+    config.selectedHardwareSupplier !== 'same_as_wood'
+      ? HARDWARE_SUPPLIERS_CATALOG[config.selectedHardwareSupplier]
+      : null;
+
+  const downloadCsvOrder = () => {
+    const pieceHeader = [
+      'Section',
+      'Repere',
+      'Compartiment',
+      'Designation',
+      'Materiau',
+      'Quantite',
+      'Longueur_mm',
+      'Largeur_mm',
+      'Epaisseur_mm',
+      'Chants_m',
+      'Remarque',
+    ];
+    const pieceRows = cutList.map((r) => [
+      'PANNEAU',
+      r.code,
+      `"${r.moduleName}"`,
+      `"${r.partName}"`,
+      `"${r.materialName}"`,
+      r.qty,
+      r.lengthMm,
+      r.widthMm,
+      r.thicknessMm,
+      r.edgeBandingMeters.toFixed(2),
+      `"${r.note}"`,
+    ]);
+    const hwRows = bom.items.map((item) => [
+      'QUINCAILLERIE',
+      item.id.toUpperCase(),
+      hwSupplier ? `"${hwSupplier.name}"` : `"${woodSupplier.name}"`,
+      `"${item.label}"`,
+      `"${item.spec}"`,
+      item.qty,
+      '-',
+      '-',
+      '-',
+      '-',
+      `"Unite: ${item.unit}"`,
+    ]);
+
+    const csv = [pieceHeader.join(';'), ...pieceRows.map((r) => r.join(';')), ...hwRows.map((r) => r.join(';'))].join(
+      '\n',
+    );
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `commande-decoupe-${totalW}mm.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadJson = () => {
+    const payload = JSON.stringify({ config, cutList, cost, hardwareBom: bom }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `projet-meuble-${totalW}mm.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadStandaloneNoticeHtml = () => {
+    const container = noticeRef.current;
+    if (!container) return;
+    const clone = container.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('.no-print').forEach((el) => el.remove());
+
+    const html = `<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Notice de montage — ${config.projectName}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #18181b; background: #ffffff; margin: 24px auto; max-width: 1020px; padding: 0 20px; line-height: 1.45; }
+    h1, h2, h3, h4 { margin: 0 0 8px 0; }
+    .grid { display: grid; gap: 14px; }
+    .notice-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 16px; }
+    article { border: 1px solid #d4d4d8; border-radius: 10px; padding: 14px; background: #fafafa; break-inside: avoid; }
+    svg { width: 100%; height: auto; max-height: 155px; display: block; margin-bottom: 10px; background: #fff; border: 1px solid #e4e4e7; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    th, td { border-bottom: 1px solid #e4e4e7; padding: 6px 8px; text-align: left; }
+    ul { margin: 6px 0 0 18px; padding: 0; font-size: 12px; }
+    .checklist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 14px 0 20px; }
+    .checklist-box { border: 1px solid #d4d4d8; border-radius: 10px; padding: 12px; background: #f9fafb; }
+    @media print { body { margin: 8mm; } }
+  </style>
+</head>
+<body>
+  ${clone.innerHTML}
+</body>
+</html>`;
+
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `notice-montage-${totalW}mm.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const visMat = MATERIALS_CATALOG[config.visibleMaterialId];
+  const frontMat = MATERIALS_CATALOG[config.frontMaterialId];
+  const hidMat = MATERIALS_CATALOG[config.hiddenMaterialId];
+
+  const backLabel =
+    config.backPanelType === 'none'
+      ? 'absent sur cette configuration'
+      : config.backPanelType === 'hdf_3mm'
+        ? 'HDF rainuré 3 mm'
+        : 'fond plein structurel';
+
+  const baseLabel =
+    config.baseStyle === 'patins'
+      ? 'patins feutre'
+      : config.baseStyle === 'plinthe'
+        ? 'plinthe en retrait'
+        : config.baseStyle === 'pieds_bois'
+          ? 'pieds compas bois'
+          : config.baseStyle === 'pieds_epingle'
+            ? 'pieds épingle acier'
+            : 'fixation murale suspendue';
+
+  const hasStruts = bom.gasStrutPairs > 0;
+  const hasDrawers = bom.drawerSlidePairs > 0;
+  const hasHinges = bom.hingeCount > 0;
+  const hasLed = bom.ledKitsCount > 0;
+
+  const sideCodes = config.modules.map((_, i) => `M${i + 1}-J`).join(', ');
+  const bottomCodes = config.modules.map((_, i) => `M${i + 1}-F`).join(', ');
+  const backCodes = config.modules.map((_, i) => `M${i + 1}-D`).join(', ');
+
+  const assemblySteps: Array<{
+    num: IkeaStepId;
+    title: string;
+    piecesUsed: string;
+    hardwareUsed: string;
+    body: string;
+    tip: string;
+  }> = [
+    {
+      num: '01',
+      title: 'Tri des panneaux, pré-perçage & tourillons',
+      piecesUsed: `${bom.totalCutPieces} pièces issues de ${bom.totalBoards} panneau(x) (${sideCodes}…)`,
+      hardwareUsed: `${bom.dowels8x30Qty} tourillons Ø8×30 mm · colle D3`,
+      body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). Réalisez les avant-trous Ø3 mm dans les joues et insérez les tourillons Ø8×30 mm légèrement encollés.`,
+      tip: 'Poncez légèrement les arêtes au grain 180 avant assemblage pour éviter tout éclat.',
+    },
+    {
+      num: '02',
+      title: 'Montage des caissons & équerrage à 90°',
+      piecesUsed: `${sideCodes}, ${bottomCodes}, traverses M*-T${config.backPanelType !== 'none' ? ` + fonds ${backCodes}` : ''}`,
+      hardwareUsed: `${config.modules.length * 14} vis bois 4×35 mm${bom.backNailsOrScrewsQty > 0 ? ` · ${bom.backNailsOrScrewsQty} vis/pointes fond` : ''}`,
+      body: `Assemblez à blanc puis vissez les joues latérales sur le fond bas structurel et la traverse haute arrière (4×35 mm). Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
+      tip: 'Un caisson parfaitement d’équerre garantit des façades alignées sans frottement.',
+    },
+    {
+      num: '03',
+      title: 'Séparateurs, tablettes & câblage interne',
+      piecesUsed: `Séparateurs M*-S, tablettes M*-E`,
+      hardwareUsed: `${bom.shelfPegs5mmQty} taquets Ø5 mm${hasLed ? ` · ${bom.ledKitsCount} kit(s) LED 2700K` : ''}`,
+      body: `Fixez les séparateurs verticaux en respectant les portées prévues. Percez au gabarit Ø5 mm (profondeur 10 mm) aux hauteurs désirées pour poser les taquets d’étagère.${hasLed ? ' Collez et câblez les profilés LED sous la face supérieure avant de fermer.' : ''}${config.modules.some((m) => m.constraints.cableAccess) ? ' Réalisez les perçages passe-câbles Ø60 mm sur les fonds concernés.' : ''}`,
+      tip: 'Utilisez une butée de profondeur (ruban adhésif sur foret Ø5 mm) pour ne pas traverser les joues.',
+    },
+    {
+      num: '04',
+      title: 'Piétement, mise à niveau & liaison modules',
+      piecesUsed: config.baseStyle === 'plinthe' ? 'Plinthes BASE-PL + caissons assemblés' : `${config.modules.length} caissons alignés (${totalW} mm)`,
+      hardwareUsed: `${bom.legsOrPadsCount} ${config.baseStyle === 'suspendu' ? 'équerres murales' : 'pieds/patins'}${bom.interModuleBoltsQty > 0 ? ` · ${bom.interModuleBoltsQty} vis M6 inter-caissons` : ''}`,
+      body: `Fixez votre piétement (${baseLabel}, hauteur ${config.baseHeightMm} mm) sous les caissons ou préparez les platines murales. Alignez les ${config.modules.length} modules sur ${totalW} mm au niveau à bulle, maintenez-les avec des serre-joints puis solidarisez les joues adjacentes par vis douilles M6.`,
+      tip: 'Serrez les vis inter-caissons à l’avant et à l’arrière pour éliminer tout jour entre modules.',
+    },
+    {
+      num: '05',
+      title: 'Pose des façades, charnières, vérins & coulisses',
+      piecesUsed: 'Portes M*-P / M*-P2, tiroirs M*-TF/TC, abattant ou couvercle M*-C',
+      hardwareUsed: [
+        hasHinges ? `${bom.hingeCount} charnières Ø35` : null,
+        hasDrawers ? `${bom.drawerSlidePairs} paires coulisses` : null,
+        hasStruts ? `${bom.gasStrutPairs} paires vérins` : null,
+        bom.flapStaysPairs > 0 ? `${bom.flapStaysPairs} compas` : null,
+        bom.handlesCount > 0 ? `${bom.handlesCount} poignées` : null,
+        bom.pushLatchesCount > 0 ? `${bom.pushLatchesCount} push-open` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'Aucune façade mobile',
+      body: `Percez les cuvettes Ø35 mm (profondeur 12,5 mm) ou montez les coulisses télescopiques bien de niveau à 13 mm de jeu par côté. Réglez les trois vis de chaque charnière (hauteur, profondeur, latéral) ou la tension des vérins à gaz pour conserver un jeu régulier de ${config.gapMm} mm sur tout le pourtour.`,
+      tip: `Glissez des cales cartonnées de ${config.gapMm} mm sous chaque façade pendant le serrage final.`,
+    },
+    {
+      num: '06',
+      title: 'Finition protectrice & contrôle des charges',
+      piecesUsed: 'Ensemble du meuble monté',
+      hardwareUsed: `Huile / cire bois · contrôle charge max (${Math.max(...config.modules.map((m) => m.constraints.loadTargetKg))} kg/module)`,
+      body: `Dépoussiérez minutieusement et appliquez deux couches fines d’huile dure ou cire mate sur les essences brutes (${visMat.category === 'bois_massif' ? visMat.name : 'essuyer le surplus après 15 min'}). Vérifiez le serrage de toute la quincaillerie avant mise en charge progressive.`,
+      tip: 'Resserrez les vis de charnières et vérins après 48 h d’utilisation initiale.',
+    },
+  ];
+
+  // Summarize panels required by zone/material
+  const panelSummary = new Map<string, { name: string; format: string; count: number; thicknessMm: number }>();
+  for (const b of cost.packedBoards) {
+    const key = `${b.materialId}-${b.thicknessMm}`;
+    const existing = panelSummary.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      panelSummary.set(key, {
+        name: b.materialName,
+        format: `${b.boardLengthMm} × ${b.boardWidthMm} mm`,
+        count: 1,
+        thicknessMm: b.thicknessMm,
+      });
+    }
+  }
+
+  return (
+    <section id="notice-montage" className="space-y-6">
+      {/* 1. Cutlist & Merchant Order Table */}
+      <div
+        id="section-commande-decoupe"
+        className="bg-white border border-zinc-200 rounded-2xl p-6 lg:p-8 space-y-5 print-break-inside-avoid"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="text-xs font-medium text-zinc-500">
+              Bon de commande magasin / site marchand · {woodSupplier.name}
+            </div>
+            <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 mt-0.5">
+              Liste de découpe &amp; commande ({bom.totalCutPieces} pièces · {bom.totalBoards} panneau
+              {bom.totalBoards > 1 ? 'x' : ''})
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <button
+              type="button"
+              onClick={downloadCsvOrder}
+              data-testid="btn-export-csv"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV Commande</span>
+            </button>
+            <button
+              type="button"
+              onClick={downloadJson}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileJson className="w-3.5 h-3.5" />
+              <span>JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerPrintMode('cutlist')}
+              data-testid="btn-print-cutlist"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>PDF Liste de découpe</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto border border-zinc-200 rounded-xl">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+                <th className="py-3 px-3.5 font-semibold">Repère</th>
+                <th className="py-3 px-3.5 font-semibold">Compartiment</th>
+                <th className="py-3 px-3.5 font-semibold">Désignation</th>
+                <th className="py-3 px-3.5 font-semibold">Matériau</th>
+                <th className="py-3 px-3.5 font-semibold text-right">Qté</th>
+                <th className="py-3 px-3.5 font-semibold text-right">Cotes (mm)</th>
+                <th className="py-3 px-3.5 font-semibold">Remarque</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {cutList.map((row, idx) => (
+                <tr key={`${row.code}-${idx}`} className="hover:bg-zinc-50/70">
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-zinc-900">{row.code}</td>
+                  <td className="py-2.5 px-3.5 text-zinc-700">{row.moduleName}</td>
+                  <td className="py-2.5 px-3.5 font-medium text-zinc-900">{row.partName}</td>
+                  <td className="py-2.5 px-3.5 text-zinc-600">{row.materialName}</td>
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums">{row.qty}</td>
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums text-zinc-900">
+                    {row.lengthMm} × {row.widthMm} × {row.thicknessMm}
+                  </td>
+                  <td className="py-2.5 px-3.5 text-zinc-500">{row.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 2. Standalone IKEA-style Illustrated Assembly Notice */}
+      <div
+        id="section-notice-ikea"
+        ref={noticeRef}
+        className="bg-white border border-zinc-200 rounded-2xl p-6 lg:p-8 space-y-6 print-page-break"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 pb-5">
+          <div>
+            <div className="text-xs font-medium text-zinc-500">
+              Notice de montage illustrée · Format IKEA pas-à-pas
+            </div>
+            <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 mt-0.5">
+              Guide d’assemblage — {config.projectName}
+            </h2>
+            <div className="text-xs font-mono text-zinc-500 mt-1 tabular-nums">
+              Dimensions montées : {totalW} × {config.defaultDepthMm} × {totalH} mm · Masse {cost.estimatedWeightKg} kg ·{' '}
+              2 personnes conseillées
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <button
+              type="button"
+              onClick={downloadStandaloneNoticeHtml}
+              data-testid="btn-download-notice-html"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              <span>Télécharger Notice (.html)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerPrintMode('notice')}
+              data-testid="btn-print-notice"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>PDF Notice de montage</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Upfront Checklist: Tools, Panels, Screws & Hardware */}
+        <div className="space-y-3" data-testid="notice-upfront-checklist">
+          <div className="flex items-center gap-2 text-sm font-bold text-zinc-900">
+            <Wrench className="w-4 h-4 text-zinc-700" />
+            <span>Rappel avant montage : outillage, panneaux, visserie &amp; quincaillerie</span>
+          </div>
+
+          <div className="checklist-grid grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Tools */}
+            <div className="checklist-box border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-2">
+              <div className="text-xs font-bold text-zinc-900 uppercase tracking-wide">Outillage requis</div>
+              <ul className="space-y-1.5 text-xs text-zinc-700 list-disc pl-4">
+                {bom.tools.map((tool, i) => (
+                  <li key={i}>{tool}</li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Panels & Boards */}
+            <div className="checklist-box border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-2">
+              <div className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+                Panneaux à utiliser ({bom.totalBoards} plateaux → {bom.totalCutPieces} pièces)
+              </div>
+              <div className="space-y-2 text-xs">
+                {Array.from(panelSummary.values()).map((pan, i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 border-b border-zinc-200/80 pb-1.5">
+                    <div>
+                      <div className="font-semibold text-zinc-900">{pan.name}</div>
+                      <div className="text-[11px] font-mono text-zinc-500">
+                        {pan.format} · ép. {pan.thicknessMm} mm
+                      </div>
+                    </div>
+                    <span className="font-mono font-bold text-zinc-900 tabular-nums shrink-0">×{pan.count}</span>
+                  </div>
+                ))}
+                <div className="text-[11px] text-zinc-500 pt-0.5">
+                  Fournisseur panneaux : <strong className="text-zinc-800">{woodSupplier.name}</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Exact Screws & Hardware Count */}
+            <div className="checklist-box border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-2">
+              <div className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+                Visserie &amp; Quincaillerie ({hwSupplier ? hwSupplier.name : woodSupplier.name})
+              </div>
+              <div className="divide-y divide-zinc-200/80 text-xs max-h-56 overflow-y-auto pr-1">
+                {bom.items.map((item) => (
+                  <div key={item.id} className="py-1.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-zinc-900 truncate">{item.label}</div>
+                      <div className="text-[11px] text-zinc-500 truncate">{item.spec}</div>
+                    </div>
+                    <span className="font-mono font-bold text-zinc-900 tabular-nums shrink-0">
+                      {item.qty} {item.unit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 6 Detailed IKEA Illustrated Steps */}
+        <div className="notice-cards grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {assemblySteps.map((step) => (
+            <article
+              key={step.num}
+              className="border border-zinc-200 rounded-xl p-4 bg-zinc-50/50 flex flex-col justify-between gap-3 print-break-inside-avoid"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-zinc-900 text-white font-mono text-xs font-bold">
+                    {step.num}
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-500 truncate">{step.hardwareUsed}</span>
+                </div>
+
+                <IkeaStepIllustration
+                  step={step.num}
+                  modulesCount={config.modules.length}
+                  hasStruts={hasStruts}
+                  hasDrawers={hasDrawers}
+                  hasHinges={hasHinges}
+                  hasLed={hasLed}
+                  baseLabel={baseLabel}
+                />
+
+                <div>
+                  <h3 className="text-sm font-bold text-zinc-900">{step.title}</h3>
+                  <div className="text-[11px] font-mono text-zinc-500 mt-0.5">{step.piecesUsed}</div>
+                </div>
+
+                <p className="text-xs text-zinc-700 leading-relaxed">{step.body}</p>
+              </div>
+
+              <div className="text-[11px] text-zinc-600 bg-white border border-zinc-200 rounded-lg px-2.5 py-2">
+                <span className="font-semibold text-zinc-900">Astuce atelier :</span> {step.tip}
+              </div>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
