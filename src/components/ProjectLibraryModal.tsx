@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, FolderOpen, Layers, Plus, Save, Share2, Trash2, UserCheck, X } from 'lucide-react';
 import { getEffectiveModuleDims } from '../core/engine';
 import type {
@@ -72,6 +72,14 @@ export function ProjectLibraryModal({
   const [shareUrl, setShareUrl] = useState<string>('');
   const [copiedShare, setCopiedShare] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDraftName(currentConfig.projectName || 'Projet sur-mesure');
+      setShareUrl('');
+      setCopiedShare(false);
+    }
+  }, [open, currentConfig.projectName]);
 
   if (!open) return null;
 

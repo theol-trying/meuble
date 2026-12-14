@@ -1190,28 +1190,37 @@ export function FurnitureScene({
       updateDynamicStruts();
     }
 
-    function computeOrthoHalfH(totalW: number, asp: number) {
-      return Math.max(1.42, totalW * 0.56, (totalW * 0.78) / Math.max(0.45, asp));
+    function getSceneBoundsMetrics() {
+      const cfg = stateRef.current.config;
+      const baseH = cfg.baseStyle === 'suspendu' ? 0.22 : cfg.baseHeightMm * MM;
+      const totalW = cfg.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, cfg).widthMm * MM, 0);
+      const maxModH = Math.max(...cfg.modules.map((m) => getEffectiveModuleDims(m, cfg).heightMm * MM));
+      return { totalW, totalH: maxModH + baseH };
+    }
+
+    function computeOrthoHalfH(totalW: number, totalH: number, asp: number) {
+      return Math.max(1.42, totalW * 0.56, totalH * 0.85, (totalW * 0.78) / Math.max(0.45, asp));
     }
 
     let lastFittedTotalW = 0;
+    let lastFittedTotalH = 0;
 
     function fitOrthoToCurrentWidth() {
       const containerEl = mountRef.current;
       const w = containerEl ? containerEl.clientWidth : width;
       const h = containerEl ? containerEl.clientHeight : height;
       const asp = Math.max(0.5, w / Math.max(200, h));
-      const totalW = stateRef.current.config.modules.reduce(
-        (acc, m) => acc + getEffectiveModuleDims(m, stateRef.current.config).widthMm * MM,
-        0,
-      );
+      const { totalW, totalH } = getSceneBoundsMetrics();
       lastFittedTotalW = totalW;
-      const frustumHalf = computeOrthoHalfH(totalW, asp);
+      lastFittedTotalH = totalH;
+      const frustumHalf = computeOrthoHalfH(totalW, totalH, asp);
       orthoCamera.left = -frustumHalf * asp;
       orthoCamera.right = frustumHalf * asp;
       orthoCamera.top = frustumHalf;
       orthoCamera.bottom = -frustumHalf;
       orthoCamera.updateProjectionMatrix();
+      controls.target.set(0.05, Math.max(0.24, totalH * 0.44), 0);
+      controls.update();
     }
 
     function applyCameraPreset(preset: CameraPreset) {
@@ -1220,17 +1229,17 @@ export function FurnitureScene({
       const h = containerEl ? containerEl.clientHeight : height;
       const asp = Math.max(0.5, w / Math.max(200, h));
 
-      const totalW = stateRef.current.config.modules.reduce(
-        (acc, m) => acc + getEffectiveModuleDims(m, stateRef.current.config).widthMm * MM,
-        0,
-      );
+      const { totalW, totalH } = getSceneBoundsMetrics();
       lastFittedTotalW = totalW;
-      const frustumHalf = computeOrthoHalfH(totalW, asp);
+      lastFittedTotalH = totalH;
+      const frustumHalf = computeOrthoHalfH(totalW, totalH, asp);
+      const targetY = Math.max(0.24, totalH * 0.44);
 
       if (preset === 'perspective') {
         activeCamera = perspCamera;
         perspCamera.aspect = asp;
-        perspCamera.position.set(totalW * 0.78, 1.45, totalW * 1.18);
+        const dist = Math.max(totalW * 1.18, totalH * 1.45);
+        perspCamera.position.set(totalW * 0.78, Math.max(1.45, totalH * 0.95), dist);
         perspCamera.updateProjectionMatrix();
       } else {
         activeCamera = orthoCamera;
@@ -1240,17 +1249,17 @@ export function FurnitureScene({
         orthoCamera.bottom = -frustumHalf;
         orthoCamera.zoom = 1.0;
         if (preset === 'isometric') {
-          orthoCamera.position.set(3.5, 2.4, 3.9);
+          orthoCamera.position.set(3.5, Math.max(2.4, targetY + 1.8), 3.9);
         } else if (preset === 'front') {
-          orthoCamera.position.set(0, 0.3, 4.2);
+          orthoCamera.position.set(0, targetY, 4.2);
         } else if (preset === 'top') {
-          orthoCamera.position.set(0, 4.5, 0.01);
+          orthoCamera.position.set(0, 4.8, 0.01);
         }
         orthoCamera.updateProjectionMatrix();
       }
 
       controls.object = activeCamera;
-      controls.target.set(0.05, 0.24, 0);
+      controls.target.set(0.05, targetY, 0);
       controls.update();
       requestRender();
     }
@@ -1425,11 +1434,8 @@ export function FurnitureScene({
       const asp = w / h;
 
       if (activeCamera === orthoCamera) {
-        const totalW = stateRef.current.config.modules.reduce(
-          (acc, m) => acc + getEffectiveModuleDims(m, stateRef.current.config).widthMm * MM,
-          0,
-        );
-        const halfH = computeOrthoHalfH(totalW, asp);
+        const { totalW, totalH } = getSceneBoundsMetrics();
+        const halfH = computeOrthoHalfH(totalW, totalH, asp);
         orthoCamera.left = -halfH * asp;
         orthoCamera.right = halfH * asp;
         orthoCamera.top = halfH;
@@ -1455,11 +1461,11 @@ export function FurnitureScene({
     sceneApiRef.current = {
       rebuildFurniture: () => {
         rebuildFurniture();
-        const totalW = stateRef.current.config.modules.reduce(
-          (acc, m) => acc + getEffectiveModuleDims(m, stateRef.current.config).widthMm * MM,
-          0,
-        );
-        if (activeCamera === orthoCamera && Math.abs(totalW - lastFittedTotalW) > 0.02) {
+        const { totalW, totalH } = getSceneBoundsMetrics();
+        if (
+          activeCamera === orthoCamera &&
+          (Math.abs(totalW - lastFittedTotalW) > 0.02 || Math.abs(totalH - lastFittedTotalH) > 0.02)
+        ) {
           fitOrthoToCurrentWidth();
         }
         requestRender();

@@ -88,9 +88,12 @@ function autoNestZone(
   }
 
   const sorted = [...items].sort((a, b) => {
-    const areaDiff = b.lengthMm * b.widthMm - a.lengthMm * a.widthMm;
-    if (areaDiff !== 0) return areaDiff;
-    return b.widthMm - a.widthMm;
+    const hA = grainLock || a.grainLocked ? a.widthMm : Math.min(a.widthMm, a.lengthMm);
+    const hB = grainLock || b.grainLocked ? b.widthMm : Math.min(b.widthMm, b.lengthMm);
+    if (hB !== hA) return hB - hA;
+    const wDiff = b.lengthMm - a.lengthMm;
+    if (wDiff !== 0) return wDiff;
+    return b.lengthMm * b.widthMm - a.lengthMm * a.widthMm;
   });
 
   const tempBoards: TempBoard[] = [];

@@ -349,8 +349,16 @@ function applyFeedAndRegionalMultipliers(
 }
 
 export async function getSuppliersData(forceRefresh = false, postalCode?: string): Promise<CacheEntry> {
-  if (!forceRefresh && !postalCode && cachedData && Date.now() - new Date(cachedData.fetchedAtIso).getTime() < CACHE_TTL_MS) {
-    return cachedData;
+  const isCacheValid =
+    !forceRefresh && cachedData && Date.now() - new Date(cachedData.fetchedAtIso).getTime() < CACHE_TTL_MS;
+
+  if (isCacheValid && cachedData) {
+    const clonedSuppliers = structuredClone(cachedData.suppliers) as Record<SupplierId, SupplierProfile>;
+    applyFeedAndRegionalMultipliers(clonedSuppliers, postalCode, cachedData.fetchedAtIso);
+    return {
+      ...cachedData,
+      suppliers: clonedSuppliers,
+    };
   }
 
   const nowIso = new Date().toISOString();
@@ -382,19 +390,24 @@ export async function getSuppliersData(forceRefresh = false, postalCode?: string
     }
   }
 
+  // Store clean unmultiplied base cache, then return regionally adjusted clone
+  cachedData = {
+    suppliers: structuredClone(cloned) as Record<SupplierId, SupplierProfile>,
+    hardwareSuppliers: clonedHw,
+    fetchedAtIso: nowIso,
+    liveMatchesCount,
+    probeNotes,
+  };
+
   applyFeedAndRegionalMultipliers(cloned, postalCode, nowIso);
 
-  const entry: CacheEntry = {
+  return {
     suppliers: cloned,
     hardwareSuppliers: clonedHw,
     fetchedAtIso: nowIso,
     liveMatchesCount,
     probeNotes,
   };
-  if (!postalCode) {
-    cachedData = entry;
-  }
-  return entry;
 }
 
 export function enqueueSupplierRefreshJob(postalCode: string, storeId?: string): RefreshQueueJob {
@@ -411,6 +424,10 @@ export function enqueueSupplierRefreshJob(postalCode: string, storeId?: string):
     startedAtIso: new Date().toISOString(),
     notes: [`File d'attente initialisée pour le code postal ${cleaned}`],
   };
+  if (refreshJobs.size > 50) {
+    const oldestKey = refreshJobs.keys().next().value;
+    if (oldestKey) refreshJobs.delete(oldestKey);
+  }
   refreshJobs.set(jobId, job);
 
   // Process queue asynchronously without blocking request

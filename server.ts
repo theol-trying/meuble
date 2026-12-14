@@ -37,9 +37,10 @@ async function startServer() {
   app.get('/api/suppliers/prices', async (req, res) => {
     try {
       const refresh = req.query.refresh === '1';
-      const postalCode = typeof req.query.postalCode === 'string' ? req.query.postalCode : undefined;
+      const postalCode = typeof req.query.postalCode === 'string' ? req.query.postalCode : '75013';
       const data = await getSuppliersData(refresh, postalCode);
-      res.json(data);
+      const stores = getStoresForPostalCode(postalCode);
+      res.json({ ...data, stores });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erreur récupération tarifs';
       res.status(500).json({ error: message });
@@ -70,14 +71,15 @@ async function startServer() {
   app.post('/api/suppliers/import-feed', async (req, res) => {
     const supplierId = req.body?.supplierId as SupplierId | undefined;
     const csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
-    const postalCode = typeof req.body?.postalCode === 'string' ? req.body.postalCode : undefined;
+    const postalCode = typeof req.body?.postalCode === 'string' ? req.body.postalCode : '75013';
     if (!supplierId || !csvText) {
       res.status(400).json({ error: 'supplierId et csvText requis' });
       return;
     }
     const result = applyMerchantCsvFeed(supplierId, csvText);
     const updatedData = await getSuppliersData(false, postalCode);
-    res.json({ ...result, data: updatedData });
+    const stores = getStoresForPostalCode(postalCode);
+    res.json({ ...result, data: { ...updatedData, stores } });
   });
 
   app.get('/api/projects', (req, res) => {

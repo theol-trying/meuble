@@ -329,13 +329,30 @@ export function InteractiveNestingBoard({
               title={
                 grainLockByZone[selectedPiece.zone]
                   ? 'Déverrouillez le Grain Lock de cette zone pour pivoter à 90°'
-                  : 'Pivoter la pièce de 90°'
+                  : 'Pivoter la pièce de 90° (R)'
               }
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 disabled:opacity-45 cursor-pointer"
             >
               <RotateCw className="w-3 h-3" />
               <span>Pivoter 90°</span>
             </button>
+
+            {overrides[selectedPiece.uid] && !readOnly && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeOverrides((prev) => {
+                    const next = { ...prev };
+                    delete next[selectedPiece.uid];
+                    return next;
+                  })
+                }
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Réinit.</span>
+              </button>
+            )}
 
             {boards.filter((b) => b.zone === selectedPiece.zone).length > 1 && (
               <select

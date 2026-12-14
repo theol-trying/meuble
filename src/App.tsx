@@ -300,51 +300,51 @@ export default function App() {
     void fetchProjectsFromServer(activeProfileId);
   }, [activeProfileId, fetchProjectsFromServer]);
 
+  const postalCodeRef = useRef(postalCode);
+  postalCodeRef.current = postalCode;
+
   // Fetch supplier prices + local store stocks by postalCode
-  const fetchSupplierPrices = useCallback(
-    async (refresh = false, cp?: string) => {
-      const activeCp = (cp ?? postalCode).replace(/\D/g, '').slice(0, 5) || '75013';
-      setIsRefreshing(true);
-      try {
-        const res = await fetch(
-          `/api/suppliers/prices?postalCode=${encodeURIComponent(activeCp)}${refresh ? '&refresh=1' : ''}`,
-        );
-        if (res.ok) {
-          const data = (await res.json()) as {
-            suppliers: Record<SupplierId, SupplierProfile>;
-            hardwareSuppliers?: Record<Exclude<HardwareSupplierId, 'same_as_wood'>, HardwareSupplierProfile>;
-            fetchedAtIso: string;
-            probeNotes?: string[];
-            stores?: {
-              postalCode: string;
-              cityLabel: string;
-              stores: LocalStoreProfile[];
-            };
+  const fetchSupplierPrices = useCallback(async (refresh = false, cp?: string) => {
+    const activeCp = (cp ?? postalCodeRef.current).replace(/\D/g, '').slice(0, 5) || '75013';
+    setIsRefreshing(true);
+    try {
+      const res = await fetch(
+        `/api/suppliers/prices?postalCode=${encodeURIComponent(activeCp)}${refresh ? '&refresh=1' : ''}`,
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          suppliers: Record<SupplierId, SupplierProfile>;
+          hardwareSuppliers?: Record<Exclude<HardwareSupplierId, 'same_as_wood'>, HardwareSupplierProfile>;
+          fetchedAtIso: string;
+          probeNotes?: string[];
+          stores?: {
+            postalCode: string;
+            cityLabel: string;
+            stores: LocalStoreProfile[];
           };
-          if (data?.suppliers) {
-            setSuppliers(data.suppliers);
-            if (data.hardwareSuppliers) setHardwareSuppliers(data.hardwareSuppliers);
-            setFetchedAtIso(data.fetchedAtIso);
-            setProbeNotes(data.probeNotes ?? []);
-            if (data.stores) {
-              setCityLabel(data.stores.cityLabel);
-              setLocalStores(data.stores.stores);
-              setSelectedStoreId((prev) =>
-                data.stores!.stores.some((s) => s.storeId === prev)
-                  ? prev
-                  : data.stores!.stores[0]?.storeId ?? '',
-              );
-            }
+        };
+        if (data?.suppliers) {
+          setSuppliers(data.suppliers);
+          if (data.hardwareSuppliers) setHardwareSuppliers(data.hardwareSuppliers);
+          setFetchedAtIso(data.fetchedAtIso);
+          setProbeNotes(data.probeNotes ?? []);
+          if (data.stores) {
+            setCityLabel(data.stores.cityLabel);
+            setLocalStores(data.stores.stores);
+            setSelectedStoreId((prev) =>
+              data.stores!.stores.some((s) => s.storeId === prev)
+                ? prev
+                : data.stores!.stores[0]?.storeId ?? '',
+            );
           }
         }
-      } catch {
-        // Keep catalog seamlessly if offline
-      } finally {
-        setIsRefreshing(false);
       }
-    },
-    [postalCode],
-  );
+    } catch {
+      // Keep catalog seamlessly if offline
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     void fetchSupplierPrices(false, '75013');
@@ -361,7 +361,7 @@ export default function App() {
           setQueueJob(updated);
           if (updated.status === 'completed') {
             window.clearInterval(timer);
-            void fetchSupplierPrices(true, updated.postalCode);
+            void fetchSupplierPrices(false, updated.postalCode);
           }
         }
       } catch {
