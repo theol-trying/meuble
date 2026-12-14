@@ -8,8 +8,8 @@ import {
   createDefaultConfig,
   distributeTotalWidthMm,
   validateConstraints,
-} from './engine';
-import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './materials';
+} from './engine.ts';
+import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 
 test('default config sums to 2600 mm and has zero constraint violations', () => {
   const cfg = createDefaultConfig();

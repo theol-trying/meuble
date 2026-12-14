@@ -92,9 +92,11 @@ async function startServer() {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath));
-      app.get('/{*splat}', (_req, res) => {
+      app.get('*', (_req, res) => {
         res.sendFile(path.join(distPath, 'index.html'));
       });
+    } else {
+      console.warn(`Warning: production dist directory not found at ${distPath}`);
     }
   }
 

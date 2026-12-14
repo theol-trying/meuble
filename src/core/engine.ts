@@ -1,4 +1,4 @@
-import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials';
+import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import type {
   ConstraintViolation,
   CostBreakdown,
@@ -12,7 +12,7 @@ import type {
   StructuralCheck,
   SupplierHardwareTariff,
   SupplierProfile,
-} from './types';
+} from './types.ts';
 
 export function clampMm(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;

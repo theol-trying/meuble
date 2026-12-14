@@ -5,7 +5,7 @@ import type {
   MaterialSpec,
   SupplierId,
   SupplierProfile,
-} from './types';
+} from './types.ts';
 
 export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
   pin_brut: {
