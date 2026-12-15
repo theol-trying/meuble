@@ -175,7 +175,7 @@ function makeOffers(
       pricePerM2Eur: Math.round((pricePerBoardEur / areaM2) * 100) / 100,
       inStock: true,
       productUrl: baseUrl,
-      sourceMode: 'verified_catalog' as const,
+      sourceMode: 'catalog' as const,
       fetchedAt: nowIso,
     };
   };
@@ -193,7 +193,8 @@ function makeOffers(
   };
 }
 
-const DEFAULT_SNAPSHOT_ISO = '2026-12-12T08:00:00.000Z';
+/** Date de référence des prix indicatifs du catalogue (estimations, non relevées en magasin). */
+export const CATALOG_PRICE_BASIS_ISO = '2026-12-12T08:00:00.000Z';
 
 export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
   leroy_merlin: {
@@ -207,9 +208,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 2.4,
     deliveryBaseEur: 39.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('LM', 'https://www.leroymerlin.fr/recherche?q=panneau+bois', 1.0, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('LM', 'https://www.leroymerlin.fr/recherche?q=panneau+bois', 1.0, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 8.9,
       softCloseUpgradeEur: 5.5,
@@ -233,9 +233,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 3,
     edgeBandingPerMeterEur: 2.6,
     deliveryBaseEur: 35.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('CA', 'https://www.castorama.fr/search?term=tablette+bois', 1.03, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('CA', 'https://www.castorama.fr/search?term=tablette+bois', 1.03, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 9.2,
       softCloseUpgradeEur: 5.0,
@@ -259,9 +258,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 1.9,
     deliveryBaseEur: 49.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('BD', 'https://www.bricodepot.fr/catalogue/menuiserie/panneau-bois-tablette/', 0.91, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('BD', 'https://www.bricodepot.fr/catalogue/menuiserie/panneau-bois-tablette/', 0.91, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 6.8,
       softCloseUpgradeEur: 4.5,
@@ -285,9 +283,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 2.0,
     deliveryBaseEur: 45.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('BM', 'https://www.tecnomat.fr/', 0.93, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('BM', 'https://www.tecnomat.fr/', 0.93, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 7.4,
       softCloseUpgradeEur: 4.2,
@@ -311,9 +308,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 2,
     edgeBandingPerMeterEur: 2.2,
     deliveryBaseEur: 55.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('BH', 'https://www.bauhaus.info/', 0.94, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('BH', 'https://www.bauhaus.info/', 0.94, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 7.9,
       softCloseUpgradeEur: 4.5,
@@ -337,9 +333,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 2.3,
     deliveryBaseEur: 29.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('TS', 'https://www.tosize.fr/', 1.07, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('TS', 'https://www.tosize.fr/', 1.07, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 9.5,
       softCloseUpgradeEur: 5.0,
@@ -363,9 +358,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 2.9,
     deliveryBaseEur: 49.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('LB', 'https://www.laboutiquedubois.com/', 1.11, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('LB', 'https://www.laboutiquedubois.com/', 1.11, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 10.9,
       softCloseUpgradeEur: 5.5,
@@ -389,9 +383,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 2.5,
     deliveryBaseEur: 39.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('IL', 'https://www.ilicut.com/', 1.05, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('IL', 'https://www.ilicut.com/', 1.05, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 9.8,
       softCloseUpgradeEur: 4.8,
@@ -415,9 +408,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     freeCutsThreshold: 0,
     edgeBandingPerMeterEur: 2.1,
     deliveryBaseEur: 65.0,
-    lastUpdatedIso: DEFAULT_SNAPSHOT_ISO,
-    liveStatus: 'catalog',
-    offers: makeOffers('DP', 'https://www.dispano.fr/panneaux-et-bois', 0.96, DEFAULT_SNAPSHOT_ISO),
+    lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
+    offers: makeOffers('DP', 'https://www.dispano.fr/panneaux-et-bois', 0.96, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 10.5,
       softCloseUpgradeEur: 4.0,

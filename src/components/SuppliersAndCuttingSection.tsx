@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { ArrowLeftRight, ExternalLink, FileSpreadsheet, MapPin, RefreshCw, Wrench } from 'lucide-react';
+import { ArrowLeftRight, ExternalLink, FileSpreadsheet, RotateCcw, Wrench } from 'lucide-react';
+import { MATERIALS_CATALOG } from '../core/materials';
+import type { PriceOverrides } from '../core/pricing';
 import type {
   CostBreakdown,
   FurnitureConfig,
   HardwareSupplierId,
   HardwareSupplierProfile,
-  LocalStoreProfile,
-  RefreshQueueJob,
   SupplierCategory,
   SupplierId,
   SupplierProfile,
@@ -17,8 +17,9 @@ export interface SupplierComparisonRow {
   supplierName: string;
   category: SupplierCategory;
   country: 'FR' | 'EU';
-  liveStatus: 'live' | 'catalog';
   websiteUrl: string;
+  /** L'utilisateur a saisi ses propres prix pour cette enseigne. */
+  hasUserPrices: boolean;
   totalProjectEur: number;
   totalWoodEur: number;
   cutServiceEur: number;
@@ -45,22 +46,15 @@ interface SuppliersAndCuttingSectionProps {
   hardwareSuppliers: Record<Exclude<HardwareSupplierId, 'same_as_wood'>, HardwareSupplierProfile>;
   comparisons: SupplierComparisonRow[];
   hardwareComparisons: HardwareComparisonRow[];
-  fetchedAtIso: string;
-  probeNotes: string[];
-  isRefreshing: boolean;
-  postalCode: string;
-  cityLabel: string;
-  localStores: LocalStoreProfile[];
-  selectedStoreId: string;
-  queueJob: RefreshQueueJob | null;
-  onChangePostalCode: (postalCode: string) => void;
-  onSelectLocalStore: (store: LocalStoreProfile) => void;
-  onQueueRefresh: () => void;
-  onImportCsvFeed: (supplierId: SupplierId, csvText: string) => Promise<void>;
+  /** Date de référence des prix indicatifs du catalogue. */
+  catalogPriceIso: string;
+  priceOverrides: PriceOverrides;
+  onImportPriceCsv: (supplierId: SupplierId, csvText: string) => { updated: number; errors: string[] };
+  onResetPrices: (supplierId: SupplierId) => void;
   onSelectSupplier: (id: SupplierId) => void;
   onSelectHardwareSupplier: (id: HardwareSupplierId) => void;
   onChangeKerf: (kerfMm: number) => void;
-  onOverridePrice: (zone: 'visible' | 'front' | 'hidden', pricePerBoardEur: number) => void;
+  onOverridePrice: (zone: 'visible' | 'front' | 'hidden', pricePerBoardEur: number | null) => void;
   onOpenComparator?: () => void;
   readOnly?: boolean;
 }
@@ -72,18 +66,10 @@ export function SuppliersAndCuttingSection({
   hardwareSuppliers,
   comparisons,
   hardwareComparisons,
-  fetchedAtIso,
-  probeNotes,
-  isRefreshing,
-  postalCode,
-  cityLabel,
-  localStores,
-  selectedStoreId,
-  queueJob,
-  onChangePostalCode,
-  onSelectLocalStore,
-  onQueueRefresh,
-  onImportCsvFeed,
+  catalogPriceIso,
+  priceOverrides,
+  onImportPriceCsv,
+  onResetPrices,
   onSelectSupplier,
   onSelectHardwareSupplier,
   onChangeKerf,
@@ -93,51 +79,24 @@ export function SuppliersAndCuttingSection({
 }: SuppliersAndCuttingSectionProps) {
   const [categoryFilter, setCategoryFilter] = useState<'all' | SupplierCategory>('all');
   const [showCsvModal, setShowCsvModal] = useState(false);
-  const [csvDraft, setCsvDraft] = useState(
-    'pin_brut;16.90;24\nchene_massif;74.50;12\ncontreplaque_bouleau;64.00;18',
-  );
+  const [csvDraft, setCsvDraft] = useState('pin_brut;16,90\nchene_massif;74,50\ncontreplaque_bouleau;64,00');
+  const [csvResult, setCsvResult] = useState<{ updated: number; errors: string[] } | null>(null);
 
   const activeSupplier = suppliers[config.selectedSupplier] ?? suppliers.leroy_merlin;
-  const visOffer = activeSupplier.offers[config.visibleMaterialId];
-  const frontOffer = activeSupplier.offers[config.frontMaterialId];
-  const hidOffer = activeSupplier.offers[config.hiddenMaterialId];
-
-  const activeStore =
-    localStores.find((s) => s.storeId === selectedStoreId) ??
-    localStores.find((s) => s.supplierId === config.selectedSupplier) ??
-    localStores[0];
+  const activeHasUserPrices = Object.keys(priceOverrides[activeSupplier.id] ?? {}).length > 0;
 
   const filteredComparisons =
     categoryFilter === 'all' ? comparisons : comparisons.filter((r) => r.category === categoryFilter);
 
-  const formattedTime = (() => {
-    try {
-      return new Date(fetchedAtIso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return '--:--';
-    }
+  const catalogDate = (() => {
+    const d = new Date(catalogPriceIso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
   })();
 
   const activeHwLabel =
     config.selectedHardwareSupplier === 'same_as_wood'
       ? `Même enseigne (${activeSupplier.name})`
       : (hardwareSuppliers[config.selectedHardwareSupplier]?.name ?? activeSupplier.name);
-
-  const renderStockPill = (matId: FurnitureConfig['visibleMaterialId']) => {
-    const info = activeStore?.stockByMaterial[matId];
-    if (!info) return null;
-    const tone =
-      info.status === 'in_stock'
-        ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
-        : info.status === 'low_stock'
-          ? 'text-amber-800 bg-amber-50 border-amber-200'
-          : 'text-zinc-600 bg-zinc-100 border-zinc-200';
-    return (
-      <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${tone}`}>
-        {info.delayLabel}
-      </span>
-    );
-  };
 
   return (
     <section
@@ -147,13 +106,15 @@ export function SuppliersAndCuttingSection({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-5">
         <div>
           <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-            Comparateur France &amp; Europe · {comparisons.length} marchands bois + {hardwareComparisons.length} sources quincaillerie · Relevé {formattedTime}
+            Comparateur France &amp; Europe · {comparisons.length} marchands bois + {hardwareComparisons.length} sources quincaillerie
           </div>
           <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 dark:text-zinc-50 mt-1">
-            Tarifs locaux par code postal &amp; stocks dépôt
+            Tarifs fournisseurs &amp; coût du projet
           </h2>
-          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-            Synchronisez les tarifs et stocks d’un magasin proche ou importez un flux CSV marchand.
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1 max-w-2xl">
+            Prix catalogue <strong>indicatifs</strong>{catalogDate ? ` (base du ${catalogDate})` : ''}, à vérifier chez le
+            marchand avant de commander : ils ne sont pas relevés en direct et la disponibilité n’est pas connue. Saisissez vos
+            propres prix pour un devis exact ; ils restent dans votre navigateur.
           </p>
         </div>
 
@@ -186,153 +147,89 @@ export function SuppliersAndCuttingSection({
 
           <button
             type="button"
-            onClick={() => setShowCsvModal((s) => !s)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-50 cursor-pointer"
+            onClick={() => {
+              setShowCsvModal((s) => !s);
+              setCsvResult(null);
+            }}
+            aria-expanded={showCsvModal}
+            disabled={readOnly}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-zinc-900 dark:bg-amber-600 text-white hover:opacity-90 disabled:opacity-60 transition-colors cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Flux CSV</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onQueueRefresh}
-            disabled={isRefreshing || (queueJob !== null && queueJob.status !== 'completed')}
-            data-testid="btn-sync-queue"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-zinc-900 dark:bg-amber-600 text-white hover:opacity-90 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>
-              {queueJob && queueJob.status !== 'completed'
-                ? `File serveur (${queueJob.progressPercent}%)...`
-                : 'Synchroniser tarifs & stocks'}
-            </span>
+            <span>Importer mes prix</span>
           </button>
         </div>
       </div>
 
-      {/* Postal Code + Local Store Selector Bar */}
-      <div className="bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 space-y-3 no-print">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              <MapPin className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
-              <span>Code postal / Dépôt local :</span>
-            </div>
-            <input
-              type="text"
-              maxLength={5}
-              value={postalCode}
-              aria-label="Code postal du magasin local"
-              onChange={(e) => onChangePostalCode(e.target.value)}
-              placeholder="75013"
-              data-testid="input-postal-code"
-              className="w-24 px-2.5 py-1.5 text-xs font-mono font-bold bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
-            />
-            <span className="text-xs text-zinc-600 dark:text-zinc-400 font-medium">{cityLabel}</span>
-            <div className="flex items-center gap-1">
-              {['75013', '69100', '33700', '59650'].map((cp) => (
-                <button
-                  key={cp}
-                  type="button"
-                  onClick={() => onChangePostalCode(cp)}
-                  className={`px-2 py-1 text-[11px] font-mono rounded border cursor-pointer ${
-                    postalCode === cp
-                      ? 'bg-zinc-900 dark:bg-amber-600 text-white border-zinc-900 dark:border-amber-600'
-                      : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  {cp}
-                </button>
+      {showCsvModal && !readOnly && (
+        <div className="bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 space-y-2.5 no-print">
+          <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            Mes prix chez {activeSupplier.name} — une ligne par matériau : <code className="font-mono">matériau;prix par panneau</code>
+          </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Collez un tableau depuis un tableur (séparateur point-virgule, tabulation ou virgule ; « 12,50 » accepté). Le matériau
+            peut être son identifiant ou son nom. Ces prix ne s’appliquent qu’à vos estimations, dans ce navigateur.
+          </p>
+          <textarea
+            rows={4}
+            value={csvDraft}
+            aria-label="Tableau de prix à importer"
+            onChange={(e) => setCsvDraft(e.target.value)}
+            className="w-full font-mono text-xs p-2 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-md text-zinc-900 dark:text-zinc-100"
+          />
+          <details className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            <summary className="cursor-pointer">Identifiants des matériaux</summary>
+            <div className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4 font-mono">
+              {Object.values(MATERIALS_CATALOG).map((m) => (
+                <span key={m.id}>
+                  {m.id} <span className="font-sans">— {m.name}</span>
+                </span>
               ))}
             </div>
-          </div>
-
-          {queueJob && (
-            <div className="text-xs text-zinc-700 dark:text-zinc-300 font-mono" data-testid="queue-job-status">
-              File {queueJob.status === 'completed' ? 'terminée' : 'active'} : {queueJob.completedTasks}/{queueJob.totalTasks} enseignes ({queueJob.progressPercent}%)
+          </details>
+          {csvResult && (
+            <div className={`text-[11px] ${csvResult.errors.length ? 'text-amber-800 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'}`}>
+              {csvResult.updated} prix appliqué{csvResult.updated > 1 ? 's' : ''}.
+              {csvResult.errors.length > 0 && (
+                <ul className="list-disc pl-4 mt-1">
+                  {csvResult.errors.slice(0, 8).map((err) => (
+                    <li key={err}>{err}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {localStores.map((st) => {
-            const isSel = st.storeId === activeStore?.storeId;
-            const visStock = st.stockByMaterial[config.visibleMaterialId];
-            return (
-              <button
-                key={st.storeId}
-                type="button"
-                onClick={() => onSelectLocalStore(st)}
-                className={`text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
-                  isSel
-                    ? 'border-zinc-900 dark:border-amber-500 bg-white dark:bg-zinc-900 shadow-2xs'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-white/60 dark:bg-zinc-900/50 hover:border-zinc-300 dark:hover:border-zinc-700'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 truncate">{st.storeName}</span>
-                  <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 shrink-0">
-                    {st.distanceKm > 0 ? `${st.distanceKm} km` : 'Livraison'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-1 mt-1.5 text-[11px]">
-                  <span className="text-zinc-600 dark:text-zinc-400">{st.pickupDelay}</span>
-                  {visStock && (
-                    <span
-                      className={`font-medium px-1.5 py-0.5 rounded text-[10px] ${
-                        visStock.status === 'in_stock'
-                          ? 'bg-emerald-50 text-emerald-800'
-                          : visStock.status === 'low_stock'
-                            ? 'bg-amber-50 text-amber-800'
-                            : 'bg-zinc-100 text-zinc-600'
-                      }`}
-                    >
-                      {visStock.status === 'in_stock'
-                        ? `${visStock.qtyAvailable} disp.`
-                        : visStock.status === 'low_stock'
-                          ? `${visStock.qtyAvailable} rest.`
-                          : 'Commande'}
-                    </span>
-                  )}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {showCsvModal && (
-          <div className="bg-white border border-zinc-300 rounded-lg p-3 space-y-2">
-            <div className="text-xs font-semibold text-zinc-900">
-              Importer un flux CSV marchand ({activeSupplier.name}) — format : <code className="font-mono">materialId;prixPlancheEur;stockQté</code>
-            </div>
-            <textarea
-              rows={3}
-              value={csvDraft}
-              onChange={(e) => setCsvDraft(e.target.value)}
-              className="w-full font-mono text-xs p-2 border border-zinc-300 rounded-md"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCsvModal(false)}
-                className="px-3 py-1 text-xs rounded border border-zinc-200 text-zinc-700 cursor-pointer"
-              >
-                Fermer
-              </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {activeHasUserPrices && (
               <button
                 type="button"
                 onClick={() => {
-                  void onImportCsvFeed(activeSupplier.id, csvDraft);
-                  setShowCsvModal(false);
+                  onResetPrices(activeSupplier.id);
+                  setCsvResult(null);
                 }}
-                className="px-3 py-1 text-xs font-semibold rounded bg-zinc-900 text-white cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1 text-xs rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 cursor-pointer"
               >
-                Appliquer flux au magasin
+                <RotateCcw className="w-3 h-3" />
+                <span>Revenir aux prix catalogue</span>
               </button>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowCsvModal(false)}
+              className="px-3 py-1 text-xs rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 cursor-pointer"
+            >
+              Fermer
+            </button>
+            <button
+              type="button"
+              onClick={() => setCsvResult(onImportPriceCsv(activeSupplier.id, csvDraft))}
+              className="px-3 py-1 text-xs font-semibold rounded bg-zinc-900 dark:bg-amber-600 text-white cursor-pointer"
+            >
+              Appliquer
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Category Filter for Wood Suppliers */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -393,6 +290,11 @@ export function SuppliersAndCuttingSection({
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">
                         {row.country}
                       </span>
+                      {row.hasUserPrices && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                          Mes prix
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                       {idx === 0 && categoryFilter === 'all' ? 'Meilleur total estimé · ' : ''}
@@ -515,92 +417,64 @@ export function SuppliersAndCuttingSection({
         </div>
       </div>
 
-      {/* Price Source Transparency, Store Stock & Manual Price Override */}
+      {/* Prix des panneaux utilisés : indicatif catalogue ou prix saisi par l'utilisateur */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-800 rounded-xl p-4">
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">Visible : {visOffer.productName}</span>
-            {renderStockPill(config.visibleMaterialId)}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400 font-mono">
-            <span>
-              {visOffer.boardLengthMm}×{visOffer.boardWidthMm}×{visOffer.thicknessMm} mm
-            </span>
-            <label className="flex items-center gap-1">
-              <input
-                type="number"
-                step="0.1"
-                min={1}
-                disabled={readOnly}
-                value={visOffer.pricePerBoardEur}
-                aria-label="Prix planche visible en euros"
-                onChange={(e) => onOverridePrice('visible', Number(e.target.value) || 0)}
-                className="w-20 px-2 py-1 text-right bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded font-semibold text-zinc-900 dark:text-zinc-100"
-              />
-              <span>€/pl.</span>
-            </label>
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">Façades : {frontOffer.productName}</span>
-            {renderStockPill(config.frontMaterialId)}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400 font-mono">
-            <span>
-              {frontOffer.boardLengthMm}×{frontOffer.boardWidthMm}×{frontOffer.thicknessMm} mm
-            </span>
-            <label className="flex items-center gap-1">
-              <input
-                type="number"
-                step="0.1"
-                min={1}
-                disabled={readOnly}
-                value={frontOffer.pricePerBoardEur}
-                aria-label="Prix planche façades en euros"
-                onChange={(e) => onOverridePrice('front', Number(e.target.value) || 0)}
-                className="w-20 px-2 py-1 text-right bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded font-semibold text-zinc-900 dark:text-zinc-100"
-              />
-              <span>€/pl.</span>
-            </label>
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">Caché : {hidOffer.productName}</span>
-            {renderStockPill(config.hiddenMaterialId)}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400 font-mono">
-            <span>
-              {hidOffer.boardLengthMm}×{hidOffer.boardWidthMm}×{hidOffer.thicknessMm} mm
-            </span>
-            <label className="flex items-center gap-1">
-              <input
-                type="number"
-                step="0.1"
-                min={1}
-                disabled={readOnly}
-                value={hidOffer.pricePerBoardEur}
-                aria-label="Prix planche cachée en euros"
-                onChange={(e) => onOverridePrice('hidden', Number(e.target.value) || 0)}
-                className="w-20 px-2 py-1 text-right bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded font-semibold text-zinc-900 dark:text-zinc-100"
-              />
-              <span>€/pl.</span>
-            </label>
-          </div>
-        </div>
+        {(
+          [
+            { zone: 'visible', label: 'Visible', materialId: config.visibleMaterialId },
+            { zone: 'front', label: 'Façades', materialId: config.frontMaterialId },
+            { zone: 'hidden', label: 'Caché', materialId: config.hiddenMaterialId },
+          ] as const
+        ).map(({ zone, label, materialId }) => {
+          const offer = activeSupplier.offers[materialId];
+          const isUser = offer.sourceMode === 'user';
+          return (
+            <div key={zone} className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                  {label} : {offer.productName}
+                </span>
+                {isUser ? (
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => onOverridePrice(zone, null)}
+                    title="Revenir au prix indicatif du catalogue"
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border text-emerald-800 bg-emerald-50 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-900 cursor-pointer disabled:cursor-default"
+                  >
+                    Mon prix <RotateCcw className="w-2.5 h-2.5" />
+                  </button>
+                ) : (
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border text-zinc-600 bg-zinc-100 border-zinc-200 dark:text-zinc-300 dark:bg-zinc-800 dark:border-zinc-700">
+                    Indicatif
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs text-zinc-600 dark:text-zinc-400 font-mono">
+                <span>
+                  {offer.boardLengthMm}×{offer.boardWidthMm}×{offer.thicknessMm} mm
+                </span>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0.5}
+                    disabled={readOnly}
+                    value={offer.pricePerBoardEur}
+                    aria-label={`Prix du panneau ${label.toLowerCase()} en euros`}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (e.target.value !== '' && Number.isFinite(v)) onOverridePrice(zone, v);
+                    }}
+                    className="w-20 px-2 py-1 text-right bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded font-semibold text-zinc-900 dark:text-zinc-100"
+                  />
+                  <span>€/pl.</span>
+                </label>
+              </div>
+            </div>
+          );
+        })}
       </div>
-
-      {probeNotes.length > 0 && (
-        <div className="text-[11px] text-zinc-500 flex flex-wrap gap-x-4 gap-y-1">
-          <span>Sources :</span>
-          {probeNotes.map((note, idx) => (
-            <span key={idx}>{note}</span>
-          ))}
-        </div>
-      )}
 
       {/* Detailed Cost Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-2 border-t border-zinc-100 dark:border-zinc-800">

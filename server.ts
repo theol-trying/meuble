@@ -1,261 +1,148 @@
 import 'dotenv/config';
-import express from 'express';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { buildCutList, calculateProjectCost, computeStructuralChecks, validateConstraints } from './src/core/engine.ts';
-import type { AtelierUserProfile, FurnitureConfig, SavedProject, SupplierId } from './src/core/types.ts';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { rateLimit, securityHeaders } from './src/server/http.ts';
+import { createStore, StorageUnavailableError } from './src/server/storage.ts';
 import {
-  createShareSnapshot,
-  deleteProjectById,
-  getShareSnapshot,
-  getStorageMode,
-  listProfiles,
-  listProjects,
-  upsertProfile,
-  upsertProject,
-} from './src/server/projectStore.ts';
-import {
-  applyMerchantCsvFeed,
-  enqueueSupplierRefreshJob,
-  getRefreshJob,
-  getStoresForPostalCode,
-  getSuppliersData,
-} from './src/server/supplierService.ts';
+  ApiError,
+  assertCredentials,
+  createShare,
+  deleteWorkspaceProject,
+  getShare,
+  listWorkspaceProjects,
+  upsertWorkspaceProject,
+} from './src/server/workspaces.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
+const store = createStore();
+
+type AsyncHandler = (req: Request, res: Response) => Promise<void>;
+
+/** Enrobe une route asynchrone : erreurs métier → leur code HTTP, stockage en panne → 503. */
+const route = (handler: AsyncHandler) => (req: Request, res: Response, next: NextFunction) => {
+  handler(req, res).catch((err: unknown) => {
+    if (err instanceof ApiError) {
+      res.status(err.status).json({ error: err.message });
+    } else if (err instanceof StorageUnavailableError) {
+      console.error('[stockage]', err.message);
+      res.status(503).json({ error: 'Stockage serveur momentanément indisponible' });
+    } else {
+      next(err);
+    }
+  });
+};
+
+const workspaceKey = (req: Request) => req.get('x-workspace-key');
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1); // Render place un proxy devant l'application : req.ip = IP du visiteur
+  app.use(securityHeaders(IS_PROD));
+  app.use('/api', express.json({ limit: '300kb' }));
+
+  const readLimiter = rateLimit(60_000, 120);
+  const writeLimiter = rateLimit(60_000, 40);
+  const shareLimiter = rateLimit(10 * 60_000, 30);
 
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       service: 'atelier-modul-3d',
-      storage: getStorageMode(),
+      storage: store.mode,
+      durable: store.durable,
       timestamp: new Date().toISOString(),
     });
   });
 
-  app.get('/api/suppliers/prices', async (req, res) => {
-    try {
-      const refresh = req.query.refresh === '1';
-      const postalCode = typeof req.query.postalCode === 'string' ? req.query.postalCode : '75013';
-      const data = await getSuppliersData(refresh, postalCode);
-      const stores = getStoresForPostalCode(postalCode);
-      res.json({ ...data, stores });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur récupération tarifs';
-      res.status(500).json({ error: message });
-    }
-  });
+  app.get(
+    '/api/workspaces/:workspaceId/projects',
+    readLimiter,
+    route(async (req, res) => {
+      const { workspaceId, key } = assertCredentials(req.params.workspaceId, workspaceKey(req));
+      res.json({ projects: await listWorkspaceProjects(store, workspaceId, key) });
+    }),
+  );
 
-  app.get('/api/suppliers/stores', (req, res) => {
-    const postalCode = typeof req.query.postalCode === 'string' ? req.query.postalCode : '75013';
-    res.json(getStoresForPostalCode(postalCode));
-  });
+  app.put(
+    '/api/workspaces/:workspaceId/projects/:projectId',
+    writeLimiter,
+    route(async (req, res) => {
+      const { workspaceId, key } = assertCredentials(req.params.workspaceId, workspaceKey(req));
+      const project = req.body?.project;
+      if (!project || project.id !== req.params.projectId) throw new ApiError(400, 'Projet invalide');
+      res.json({ project: await upsertWorkspaceProject(store, workspaceId, key, project) });
+    }),
+  );
 
-  app.post('/api/suppliers/queue-refresh', (req, res) => {
-    const postalCode = typeof req.body?.postalCode === 'string' ? req.body.postalCode : '75013';
-    const storeId = typeof req.body?.storeId === 'string' ? req.body.storeId : undefined;
-    const job = enqueueSupplierRefreshJob(postalCode, storeId);
-    res.status(202).json(job);
-  });
+  app.delete(
+    '/api/workspaces/:workspaceId/projects/:projectId',
+    writeLimiter,
+    route(async (req, res) => {
+      const { workspaceId, key } = assertCredentials(req.params.workspaceId, workspaceKey(req));
+      res.json({ deleted: await deleteWorkspaceProject(store, workspaceId, key, req.params.projectId) });
+    }),
+  );
 
-  app.get('/api/suppliers/queue-status/:jobId', (req, res) => {
-    const job = getRefreshJob(req.params.jobId);
-    if (!job) {
-      res.status(404).json({ error: 'Job introuvable' });
-      return;
-    }
-    res.json(job);
-  });
+  app.post(
+    '/api/shares',
+    shareLimiter,
+    route(async (req, res) => {
+      if (!store.durable) throw new ApiError(503, 'Partage court indisponible : stockage serveur non durable');
+      res.json({ snapshot: await createShare(store, req.body) });
+    }),
+  );
 
-  app.post('/api/suppliers/import-feed', async (req, res) => {
-    const supplierId = req.body?.supplierId as SupplierId | undefined;
-    const csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
-    const postalCode = typeof req.body?.postalCode === 'string' ? req.body.postalCode : '75013';
-    if (!supplierId || !csvText) {
-      res.status(400).json({ error: 'supplierId et csvText requis' });
-      return;
-    }
-    const result = applyMerchantCsvFeed(supplierId, csvText);
-    const updatedData = await getSuppliersData(false, postalCode);
-    const stores = getStoresForPostalCode(postalCode);
-    res.json({ ...result, data: { ...updatedData, stores } });
-  });
-
-  app.get('/api/profiles', async (_req, res) => {
-    try {
-      const profiles = await listProfiles();
-      res.json({ profiles, storage: getStorageMode() });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur lecture profils';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.post('/api/profiles', async (req, res) => {
-    try {
-      const profile = req.body?.profile as AtelierUserProfile | undefined;
-      if (!profile || !profile.id || !profile.displayName) {
-        res.status(400).json({ error: 'Profil invalide' });
-        return;
-      }
-      const saved = await upsertProfile(profile);
-      res.json({ profile: saved, storage: getStorageMode() });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur sauvegarde profil';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.get('/api/projects', async (req, res) => {
-    try {
-      const ownerId = typeof req.query.ownerId === 'string' ? req.query.ownerId : undefined;
-      const projects = await listProjects(ownerId);
-      res.json({ projects, storage: getStorageMode() });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur lecture projets';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.post('/api/projects', async (req, res) => {
-    try {
-      const project = req.body?.project as SavedProject | undefined;
-      if (!project || !project.id || !project.config || !Array.isArray(project.config.modules)) {
-        res.status(400).json({ error: 'Projet invalide' });
-        return;
-      }
-      const saved = await upsertProject(project);
-      res.json({ project: saved, storage: getStorageMode() });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur sauvegarde projet';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.delete('/api/projects/:id', async (req, res) => {
-    try {
-      const deleted = await deleteProjectById(req.params.id);
-      res.json({ deleted });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur suppression projet';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.post('/api/shares', async (req, res) => {
-    try {
-      const { title, authorName, config, roomContext } = req.body ?? {};
-      if (!config || !Array.isArray(config.modules)) {
-        res.status(400).json({ error: 'Configuration partage invalide' });
-        return;
-      }
-      const snapshot = await createShareSnapshot({
-        title: typeof title === 'string' && title.trim() ? title.trim() : config.projectName || 'Projet partagé',
-        authorName: typeof authorName === 'string' && authorName.trim() ? authorName.trim() : 'Atelier Modul’3D',
-        config,
-        roomContext,
-      });
+  app.get(
+    '/api/shares/:shareId',
+    readLimiter,
+    route(async (req, res) => {
+      const snapshot = await getShare(store, req.params.shareId);
+      if (!snapshot) throw new ApiError(404, 'Lien de partage introuvable ou expiré');
       res.json({ snapshot });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur création lien partage';
-      res.status(500).json({ error: message });
-    }
-  });
+    }),
+  );
 
-  app.get('/api/shares/:shareId', async (req, res) => {
-    try {
-      const snap = await getShareSnapshot(req.params.shareId);
-      if (!snap) {
-        res.status(404).json({ error: 'Lien de partage introuvable' });
-        return;
-      }
-      res.json({ snapshot: snap });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur récupération partage';
-      res.status(500).json({ error: message });
-    }
-  });
-
-  app.post('/api/estimate', async (req, res) => {
-    try {
-      const config = req.body?.config as FurnitureConfig | undefined;
-      if (!config || !Array.isArray(config.modules)) {
-        res.status(400).json({ error: 'Configuration meuble invalide.' });
-        return;
-      }
-
-      const data = await getSuppliersData(false);
-      const cutList = buildCutList(config);
-      const structuralChecks = computeStructuralChecks(config);
-      const violations = validateConstraints(config);
-
-      const comparisons = (Object.keys(data.suppliers) as SupplierId[]).map((supplierId) => {
-        const supplier = data.suppliers[supplierId];
-        const cost = calculateProjectCost(config, cutList, supplier);
-        return {
-          supplierId,
-          supplierName: supplier.name,
-          liveStatus: supplier.liveStatus,
-          websiteUrl: supplier.websiteUrl,
-          totalProjectEur: cost.totalProjectEur,
-          totalWoodEur: cost.totalWoodEur,
-          cutServiceEur: cost.cutServiceEur,
-          hardwareEur: cost.hardwareEur,
-          boardsCount: cost.boardsCount,
-          wastePercent: cost.wastePercent,
-        };
-      });
-
-      comparisons.sort((a, b) => a.totalProjectEur - b.totalProjectEur);
-
-      const activeSupplier = data.suppliers[config.selectedSupplier] ?? data.suppliers.leroy_merlin;
-      const activeCost = calculateProjectCost(config, cutList, activeSupplier);
-
-      res.json({
-        cutList,
-        structuralChecks,
-        violations,
-        activeCost,
-        comparisons,
-        fetchedAtIso: data.fetchedAtIso,
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erreur calcul devis';
-      res.status(500).json({ error: message });
-    }
+  // Toute autre route /api : vraie 404 JSON (et non la page d'accueil).
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Route API inconnue' });
   });
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
+    const vite = await createViteServer({ server: { middlewareMode: true }, appType: 'spa' });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distPath, 'index.html'));
-      });
-    } else {
-      console.warn(`Warning: production dist directory not found at ${distPath}`);
+    if (!fs.existsSync(distPath)) {
+      console.warn(`Attention : dossier de production introuvable (${distPath}). Lancez « npm run build ».`);
     }
+    // Fichiers versionnés par Vite (nom avec empreinte) : cache navigateur d'un an.
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+    app.use(express.static(distPath, { index: false, maxAge: '1h' }));
+    app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
   }
 
+  // Dernier filet : jamais de pile d'erreur renvoyée au visiteur.
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status = typeof err === 'object' && err !== null && 'status' in err ? Number((err as { status: unknown }).status) : 500;
+    if (status >= 500) console.error('[serveur]', err);
+    res.status(Number.isInteger(status) && status >= 400 && status < 600 ? status : 500).json({
+      error: status === 413 ? 'Requête trop volumineuse' : status === 400 ? 'Requête invalide' : 'Erreur serveur',
+    });
+  });
+
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Atelier Modul'3D server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Atelier Modul'3D : http://localhost:${PORT} (stockage ${store.mode}${store.durable ? ', durable' : ', non durable'})`);
   });
 }
 
-startServer();
+void startServer();

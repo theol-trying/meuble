@@ -37,101 +37,58 @@ import {
   getEffectiveModuleDims,
   validateConstraints,
 } from './core/engine';
-import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './core/materials';
+import { CATALOG_PRICE_BASIS_ISO, HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './core/materials';
 import { computeInteractiveNesting } from './core/nesting';
-import { STARTER_PROJECT_PRESETS } from './core/presets';
+import {
+  applyPriceOverrides,
+  normalizePriceOverrides,
+  parsePriceCsv,
+  setPriceOverride,
+  type PriceOverrides,
+} from './core/pricing';
+import { normalizeConfig, normalizeSavedProject, withoutRoomPhoto } from './core/sanitize';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './core/roomCollision';
 import { buildCompleteProjectZip } from './core/zipExport';
 import type {
-  AtelierUserProfile,
   FurnitureConfig,
   HardwareSupplierId,
-  HardwareSupplierProfile,
-  LocalStoreProfile,
   ManualPieceOverride,
   ProjectCategory,
-  RefreshQueueJob,
   RoomContextConfig,
   SavedProject,
   SharedProjectSnapshot,
   SupplierId,
-  SupplierProfile,
 } from './core/types';
-import { triggerBlobDownload } from './three/exporters';
+import { useProjectLibrary, useServerHealth } from './hooks/useProjectLibrary';
+import {
+  randomHexId,
+  readJson,
+  readString,
+  STORAGE_KEYS,
+  triggerBlobDownload,
+  writeJson,
+  writeString,
+} from './lib/browserStorage';
+import {
+  decodeLegacyPayload,
+  decodeSharePayload,
+  encodeSharePayload,
+  readShareLocation,
+} from './lib/share';
 import type { SceneExportHandlers } from './three/FurnitureScene';
 
 const FurnitureScene = lazy(() =>
   import('./three/FurnitureScene').then((m) => ({ default: m.FurnitureScene })),
 );
 
-const STORAGE_KEY = 'atelier_modul_3d_config_v1';
-const PROFILES_KEY = 'atelier_modul_3d_profiles_v1';
-const ACTIVE_PROFILE_KEY = 'atelier_modul_3d_active_profile_v1';
-const PROJECTS_LOCAL_KEY = 'atelier_modul_3d_projects_v1';
-const DARK_MODE_KEY = 'atelier_modul_3d_dark_v1';
-
 type WorkspaceTab = 'studio' | 'suppliers' | 'nesting' | 'docs';
 
-const DEFAULT_PROFILES: AtelierUserProfile[] = [
-  {
-    id: 'local-atelier',
-    displayName: 'Atelier Perso',
-    email: 'atelier@modul3d.local',
-    roleLabel: 'Particulier',
-  },
-  {
-    id: 'pro-menuiserie',
-    displayName: 'Agence Menuiserie Pro',
-    email: 'pro@modul3d.local',
-    roleLabel: 'Pro / Artisan',
-  },
-];
-
-function encodeBase64Utf8(json: string): string {
-  const bytes = new TextEncoder().encode(json);
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function decodeBase64Utf8(b64url: string): string {
-  const pad = b64url.length % 4 === 0 ? '' : '='.repeat(4 - (b64url.length % 4));
-  const b64 = (b64url + pad).replace(/-/g, '+').replace(/_/g, '/');
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
-}
+const SUPPLIER_IDS = Object.keys(SUPPLIERS_CATALOG) as SupplierId[];
 
 export default function App() {
-  const [config, setConfig] = useState<FurnitureConfig>(() => {
-    const fallback = createDefaultConfig();
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as Partial<FurnitureConfig>;
-        if (parsed && Array.isArray(parsed.modules) && parsed.modules.length > 0) {
-          return {
-            ...fallback,
-            ...parsed,
-            selectedSupplier:
-              parsed.selectedSupplier && parsed.selectedSupplier in SUPPLIERS_CATALOG
-                ? parsed.selectedSupplier
-                : fallback.selectedSupplier,
-            selectedHardwareSupplier:
-              parsed.selectedHardwareSupplier &&
-              (parsed.selectedHardwareSupplier === 'same_as_wood' ||
-                parsed.selectedHardwareSupplier in HARDWARE_SUPPLIERS_CATALOG)
-                ? parsed.selectedHardwareSupplier
-                : fallback.selectedHardwareSupplier,
-          };
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return fallback;
-  });
+  const [config, setConfig] = useState<FurnitureConfig>(
+    () => normalizeConfig(readJson(STORAGE_KEYS.config)) ?? createDefaultConfig(),
+  );
 
   // Undo / Redo stacks
   const [history, setHistory] = useState<{ past: FurnitureConfig[]; future: FurnitureConfig[] }>({
@@ -158,28 +115,20 @@ export default function App() {
   const [is3dFullscreen, setIs3dFullscreen] = useState<boolean>(false);
 
   // Dark / Atelier Theme
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(DARK_MODE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [darkMode, setDarkMode] = useState<boolean>(() => readString(STORAGE_KEYS.darkMode) === '1');
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
-    try {
-      localStorage.setItem(DARK_MODE_KEY, darkMode ? '1' : '0');
-    } catch {
-      // ignore
-    }
+    writeString(STORAGE_KEYS.darkMode, darkMode ? '1' : '0');
   }, [darkMode]);
 
   // Variant comparator modal
   const [comparatorOpen, setComparatorOpen] = useState<boolean>(false);
 
-  // Storage mode from /api/health
-  const [storageMode, setStorageMode] = useState<'postgres' | 'json'>('json');
+  // Bibliothèque de projets (navigateur d'abord, serveur en sauvegarde si durable)
+  const serverHealth = useServerHealth();
+  const library = useProjectLibrary(serverHealth);
+  const activeProfile = library.activeProfile;
 
   // Room interior & AR 1:1
   const [roomContext, setRoomContext] = useState<RoomContextConfig>(() => createDefaultRoomContext());
@@ -198,94 +147,29 @@ export default function App() {
   });
   const [nestingOverrides, setNestingOverrides] = useState<Record<string, ManualPieceOverride>>({});
 
-  // Suppliers & postal code local depot sync
-  const [suppliers, setSuppliers] = useState<Record<SupplierId, SupplierProfile>>(() =>
-    structuredClone(SUPPLIERS_CATALOG),
+  // Prix indicatifs du catalogue, éventuellement remplacés par les prix saisis par l'utilisateur
+  // (gardés dans son navigateur uniquement).
+  const [priceOverrides, setPriceOverrides] = useState<PriceOverrides>(() =>
+    normalizePriceOverrides(readJson(STORAGE_KEYS.priceOverrides), SUPPLIER_IDS),
   );
-  const [hardwareSuppliers, setHardwareSuppliers] = useState<
-    Record<Exclude<HardwareSupplierId, 'same_as_wood'>, HardwareSupplierProfile>
-  >(() => structuredClone(HARDWARE_SUPPLIERS_CATALOG));
-  const [fetchedAtIso, setFetchedAtIso] = useState<string>(SUPPLIERS_CATALOG.leroy_merlin.lastUpdatedIso);
-  const [probeNotes, setProbeNotes] = useState<string[]>([]);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  useEffect(() => {
+    writeJson(STORAGE_KEYS.priceOverrides, priceOverrides);
+  }, [priceOverrides]);
+  const suppliers = useMemo(() => applyPriceOverrides(SUPPLIERS_CATALOG, priceOverrides), [priceOverrides]);
+  const hardwareSuppliers = HARDWARE_SUPPLIERS_CATALOG;
 
-  const [postalCode, setPostalCode] = useState<string>('75013');
-  const [cityLabel, setCityLabel] = useState<string>('Paris 13e (Ivry / Vitry)');
-  const [localStores, setLocalStores] = useState<LocalStoreProfile[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState<string>('');
-  const [queueJob, setQueueJob] = useState<RefreshQueueJob | null>(null);
-
-  // Atelier profiles, project library & read-only share state
-  const [profiles, setProfiles] = useState<AtelierUserProfile[]>(() => {
-    try {
-      const saved = localStorage.getItem(PROFILES_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as AtelierUserProfile[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_PROFILES;
-  });
-
-  const [activeProfileId, setActiveProfileId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(ACTIVE_PROFILE_KEY) || 'local-atelier';
-    } catch {
-      return 'local-atelier';
-    }
-  });
-
-  const activeProfile = useMemo(
-    () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0],
-    [profiles, activeProfileId],
-  );
-
-  const [savedProjects, setSavedProjects] = useState<SavedProject[]>(() => {
-    try {
-      const raw = localStorage.getItem(PROJECTS_LOCAL_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as SavedProject[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return STARTER_PROJECT_PRESETS;
-  });
-  const [activeProjectId, setActiveProjectId] = useState<string | null>('preset-banc-tv');
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [sharedSnapshot, setSharedSnapshot] = useState<SharedProjectSnapshot | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
 
   const isReadOnlyShare = Boolean(sharedSnapshot);
 
   // Persist local config (only when not viewing a read-only external share)
   useEffect(() => {
     if (isReadOnlyShare) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    } catch {
-      // ignore
-    }
+    writeJson(STORAGE_KEYS.config, config);
   }, [config, isReadOnlyShare]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
-      localStorage.setItem(ACTIVE_PROFILE_KEY, activeProfileId);
-    } catch {
-      // ignore
-    }
-  }, [profiles, activeProfileId]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(PROJECTS_LOCAL_KEY, JSON.stringify(savedProjects));
-    } catch {
-      // ignore
-    }
-  }, [savedProjects]);
 
   useEffect(() => {
     return () => {
@@ -293,174 +177,61 @@ export default function App() {
     };
   }, [usdzUrl]);
 
-  // Fetch /api/health & /api/profiles on mount
+  // Ouverture d'un lien de partage : ?s=<id> (serveur), #p=<données> (autonome), ?share= / ?d= (anciens liens)
   useEffect(() => {
-    const initMeta = async () => {
+    const loc = readShareLocation(window.location);
+    if (!loc.serverId && !loc.hashPayload && !loc.legacyPayload) return;
+    let cancelled = false;
+
+    const fetchServerShare = async (id: string): Promise<SharedProjectSnapshot | null> => {
       try {
-        const [healthRes, profRes] = await Promise.all([fetch('/api/health'), fetch('/api/profiles')]);
-        if (healthRes.ok) {
-          const h = (await healthRes.json()) as { storage?: 'postgres' | 'json' };
-          if (h.storage === 'postgres' || h.storage === 'json') setStorageMode(h.storage);
-        }
-        if (profRes.ok) {
-          const p = (await profRes.json()) as { profiles?: AtelierUserProfile[] };
-          if (Array.isArray(p.profiles) && p.profiles.length > 0) {
-            setProfiles(p.profiles);
-          }
-        }
-      } catch {
-        // offline fallback
-      }
-    };
-    void initMeta();
-  }, []);
-
-  // Load shared link snapshot (?share= & ?d= fallback)
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const shareId = params.get('share');
-    const encodedData = params.get('d');
-    if (!shareId && !encodedData) return;
-
-    const loadShare = async () => {
-      if (shareId) {
-        try {
-          const res = await fetch(`/api/shares/${encodeURIComponent(shareId)}`);
-          if (res.ok) {
-            const payload = (await res.json()) as { snapshot?: SharedProjectSnapshot };
-            if (payload.snapshot?.config) {
-              setSharedSnapshot(payload.snapshot);
-              setConfig(payload.snapshot.config);
-              if (payload.snapshot.roomContext) setRoomContext(payload.snapshot.roomContext);
-              setSelectedModuleId(payload.snapshot.config.modules[0]?.id ?? 'mod-1');
-              return;
-            }
-          }
-        } catch {
-          // fallback to encodedData below
-        }
-      }
-      if (encodedData) {
-        try {
-          const decoded = JSON.parse(decodeBase64Utf8(encodedData)) as {
-            title?: string;
-            authorName?: string;
-            config?: FurnitureConfig;
-            roomContext?: RoomContextConfig;
-          };
-          if (decoded.config && Array.isArray(decoded.config.modules)) {
-            const snap: SharedProjectSnapshot = {
-              shareId: shareId || 'local-link',
-              title: decoded.title || decoded.config.projectName || 'Projet partagé',
-              authorName: decoded.authorName || 'Atelier Modul’3D',
-              createdAtIso: new Date().toISOString(),
-              readOnly: true,
-              config: decoded.config,
-              roomContext: decoded.roomContext,
-            };
-            setSharedSnapshot(snap);
-            setConfig(decoded.config);
-            if (decoded.roomContext) setRoomContext(decoded.roomContext);
-            setSelectedModuleId(decoded.config.modules[0]?.id ?? 'mod-1');
-          }
-        } catch {
-          // ignore malformed share param
-        }
-      }
-    };
-
-    void loadShare();
-  }, []);
-
-  // Fetch local projects from server for active profile
-  const fetchProjectsFromServer = useCallback(async (ownerId: string) => {
-    try {
-      const res = await fetch(`/api/projects?ownerId=${encodeURIComponent(ownerId)}`);
-      if (res.ok) {
-        const data = (await res.json()) as { projects?: SavedProject[] };
-        if (Array.isArray(data.projects) && data.projects.length > 0) {
-          setSavedProjects(data.projects);
-        }
-      }
-    } catch {
-      // keep local projects cache
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchProjectsFromServer(activeProfileId);
-  }, [activeProfileId, fetchProjectsFromServer]);
-
-  const postalCodeRef = useRef(postalCode);
-  postalCodeRef.current = postalCode;
-
-  // Fetch supplier prices + local store stocks by postalCode
-  const fetchSupplierPrices = useCallback(async (refresh = false, cp?: string) => {
-    const activeCp = (cp ?? postalCodeRef.current).replace(/\D/g, '').slice(0, 5) || '75013';
-    setIsRefreshing(true);
-    try {
-      const res = await fetch(
-        `/api/suppliers/prices?postalCode=${encodeURIComponent(activeCp)}${refresh ? '&refresh=1' : ''}`,
-      );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          suppliers: Record<SupplierId, SupplierProfile>;
-          hardwareSuppliers?: Record<Exclude<HardwareSupplierId, 'same_as_wood'>, HardwareSupplierProfile>;
-          fetchedAtIso: string;
-          probeNotes?: string[];
-          stores?: {
-            postalCode: string;
-            cityLabel: string;
-            stores: LocalStoreProfile[];
-          };
+        const res = await fetch(`/api/shares/${encodeURIComponent(id)}`);
+        if (!res.ok) return null;
+        const payload = (await res.json()) as { snapshot?: unknown };
+        const snap = payload.snapshot as Partial<SharedProjectSnapshot> | undefined;
+        const project = normalizeSavedProject({
+          id: 'shared',
+          name: snap?.title,
+          config: snap?.config,
+          roomContext: snap?.roomContext,
+        });
+        if (!snap || !project) return null;
+        return {
+          shareId: id,
+          title: project.name,
+          authorName: typeof snap.authorName === 'string' ? snap.authorName.slice(0, 60) : 'Atelier Modul’3D',
+          createdAtIso: typeof snap.createdAtIso === 'string' ? snap.createdAtIso : new Date().toISOString(),
+          readOnly: true,
+          config: project.config,
+          roomContext: project.roomContext,
         };
-        if (data?.suppliers) {
-          setSuppliers(data.suppliers);
-          if (data.hardwareSuppliers) setHardwareSuppliers(data.hardwareSuppliers);
-          setFetchedAtIso(data.fetchedAtIso);
-          setProbeNotes(data.probeNotes ?? []);
-          if (data.stores) {
-            setCityLabel(data.stores.cityLabel);
-            setLocalStores(data.stores.stores);
-            setSelectedStoreId((prev) =>
-              data.stores!.stores.some((s) => s.storeId === prev)
-                ? prev
-                : data.stores!.stores[0]?.storeId ?? '',
-            );
-          }
-        }
-      }
-    } catch {
-      // Keep catalog seamlessly if offline
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchSupplierPrices(false, '75013');
-  }, [fetchSupplierPrices]);
-
-  // Poll queue job progress when running
-  useEffect(() => {
-    if (!queueJob || queueJob.status === 'completed') return;
-    const timer = window.setInterval(async () => {
-      try {
-        const res = await fetch(`/api/suppliers/queue-status/${encodeURIComponent(queueJob.jobId)}`);
-        if (res.ok) {
-          const updated = (await res.json()) as RefreshQueueJob;
-          setQueueJob(updated);
-          if (updated.status === 'completed') {
-            window.clearInterval(timer);
-            void fetchSupplierPrices(false, updated.postalCode);
-          }
-        }
       } catch {
-        window.clearInterval(timer);
+        return null;
       }
-    }, 350);
-    return () => window.clearInterval(timer);
-  }, [queueJob, fetchSupplierPrices]);
+    };
+
+    const load = async () => {
+      let snap: SharedProjectSnapshot | null = null;
+      if (loc.hashPayload) snap = await decodeSharePayload(loc.hashPayload);
+      if (!snap && loc.serverId) snap = await fetchServerShare(loc.serverId);
+      if (!snap && loc.legacyPayload) snap = decodeLegacyPayload(loc.legacyPayload, loc.serverId ?? 'lien');
+      if (cancelled) return;
+      if (!snap) {
+        setShareError('Ce lien de partage est illisible ou a expiré : votre propre projet est affiché à la place.');
+        return;
+      }
+      setSharedSnapshot(snap);
+      setConfig(snap.config);
+      if (snap.roomContext) setRoomContext(snap.roomContext);
+      setSelectedModuleId(snap.config.modules[0]?.id ?? 'mod-1');
+      setNestingOverrides({});
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // History-aware config updater
   const safeChangeConfig = useCallback(
@@ -535,69 +306,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUndo, handleRedo, isReadOnlyShare]);
 
-  const handleChangePostalCode = (nextCp: string) => {
-    setPostalCode(nextCp);
-    const digits = nextCp.replace(/\D/g, '');
-    if (digits.length === 5) {
-      void fetchSupplierPrices(false, digits);
-    }
-  };
-
-  const handleSelectLocalStore = (store: LocalStoreProfile) => {
-    setSelectedStoreId(store.storeId);
-    safeChangeConfig((prev) => ({ ...prev, selectedSupplier: store.supplierId }));
-  };
-
-  const handleQueueRefresh = async () => {
-    const cleanCp = postalCode.replace(/\D/g, '').slice(0, 5) || '75013';
-    try {
-      const res = await fetch('/api/suppliers/queue-refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ postalCode: cleanCp, storeId: selectedStoreId }),
-      });
-      if (res.ok) {
-        const job = (await res.json()) as RefreshQueueJob;
-        setQueueJob(job);
-      }
-    } catch {
-      void fetchSupplierPrices(true, cleanCp);
-    }
-  };
-
-  const handleImportCsvFeed = async (supplierId: SupplierId, csvText: string) => {
-    const cleanCp = postalCode.replace(/\D/g, '').slice(0, 5) || '75013';
-    try {
-      const res = await fetch('/api/suppliers/import-feed', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ supplierId, csvText, postalCode: cleanCp }),
-      });
-      if (res.ok) {
-        const payload = (await res.json()) as {
-          updatedCount: number;
-          data?: {
-            suppliers: Record<SupplierId, SupplierProfile>;
-            fetchedAtIso: string;
-            probeNotes?: string[];
-            stores?: { cityLabel: string; stores: LocalStoreProfile[] };
-          };
-        };
-        if (payload.data?.suppliers) {
-          setSuppliers(payload.data.suppliers);
-          setFetchedAtIso(payload.data.fetchedAtIso);
-          setProbeNotes(payload.data.probeNotes ?? []);
-          if (payload.data.stores) {
-            setCityLabel(payload.data.stores.cityLabel);
-            setLocalStores(payload.data.stores.stores);
-          }
-        }
-      }
-    } catch {
-      // ignore offline
-    }
-  };
-
   const safeChangeRoomContext = useCallback(
     (updater: (prev: RoomContextConfig) => RoomContextConfig) => {
       if (isReadOnlyShare) return;
@@ -652,8 +360,8 @@ export default function App() {
         supplierName: sup.name,
         category: sup.category,
         country: sup.country,
-        liveStatus: sup.liveStatus,
         websiteUrl: sup.websiteUrl,
+        hasUserPrices: Boolean(priceOverrides[id] && Object.keys(priceOverrides[id] ?? {}).length > 0),
         totalProjectEur: c.totalProjectEur,
         totalWoodEur: c.totalWoodEur,
         cutServiceEur: c.cutServiceEur,
@@ -663,7 +371,7 @@ export default function App() {
       };
     });
     return rows.sort((a, b) => a.totalProjectEur - b.totalProjectEur);
-  }, [suppliers, config, cutList, activeHardwareOverride, grainLockByZone, nestingOverrides]);
+  }, [suppliers, priceOverrides, config, cutList, activeHardwareOverride, grainLockByZone, nestingOverrides]);
 
   const hardwareComparisons = useMemo<HardwareComparisonRow[]>(() => {
     const sameCost = calculateProjectCost(config, cutList, activeSupplier, activeSupplier.hardware, nestingBoards);
@@ -704,31 +412,33 @@ export default function App() {
     }));
   };
 
-  const handleOverridePrice = (zone: 'visible' | 'front' | 'hidden', pricePerBoardEur: number) => {
+  const handleOverridePrice = (zone: 'visible' | 'front' | 'hidden', pricePerBoardEur: number | null) => {
     const matId =
       zone === 'visible'
         ? config.visibleMaterialId
         : zone === 'front'
           ? config.frontMaterialId
           : config.hiddenMaterialId;
-    setSuppliers((prev) => {
-      const sup = prev[config.selectedSupplier];
-      const offer = sup.offers[matId];
-      const areaM2 = (offer.boardLengthMm / 1000) * (offer.boardWidthMm / 1000);
-      return {
-        ...prev,
-        [config.selectedSupplier]: {
-          ...sup,
-          offers: {
-            ...sup.offers,
-            [matId]: {
-              ...offer,
-              pricePerBoardEur: Math.max(0.5, pricePerBoardEur),
-              pricePerM2Eur: Math.round((Math.max(0.5, pricePerBoardEur) / areaM2) * 100) / 100,
-            },
-          },
-        },
-      };
+    setPriceOverrides((prev) => setPriceOverride(prev, config.selectedSupplier, matId, pricePerBoardEur));
+  };
+
+  const handleImportPriceCsv = (supplierId: SupplierId, csvText: string) => {
+    const { prices, errors } = parsePriceCsv(csvText);
+    setPriceOverrides((prev) => {
+      let next = prev;
+      for (const [materialId, price] of Object.entries(prices)) {
+        next = setPriceOverride(next, supplierId, materialId as keyof typeof prices, price ?? null);
+      }
+      return next;
+    });
+    return { updated: Object.keys(prices).length, errors };
+  };
+
+  const handleResetPrices = (supplierId: SupplierId) => {
+    setPriceOverrides((prev) => {
+      const next = { ...prev };
+      delete next[supplierId];
+      return next;
     });
   };
 
@@ -784,18 +494,18 @@ export default function App() {
     }
   };
 
-  // Library actions
-  const handleSaveProject = async (params: {
+  // Bibliothèque de projets
+  const handleSaveProject = (params: {
     id?: string;
     name: string;
     category: ProjectCategory;
     variantLabel: string;
     description: string;
     asNewVariant: boolean;
-  }): Promise<SavedProject | null> => {
+  }): SavedProject | null => {
     const id =
-      params.asNewVariant || !params.id || params.id.startsWith('preset-')
-        ? `proj-${Date.now().toString(36)}`
+      params.asNewVariant || !params.id || params.id.startsWith('preset-') || isReadOnlyShare
+        ? `proj-${randomHexId(8)}`
         : params.id;
     const nextConfig: FurnitureConfig = { ...structuredClone(config), projectName: params.name };
     const project: SavedProject = {
@@ -807,105 +517,70 @@ export default function App() {
       variantLabel: params.variantLabel,
       updatedAtIso: new Date().toISOString(),
       config: nextConfig,
-      roomContext: structuredClone(roomContext),
+      // La photo de la pièce reste dans la session : elle saturerait le stockage du navigateur.
+      roomContext: withoutRoomPhoto(structuredClone(roomContext)),
     };
-
-    if (!isReadOnlyShare) {
-      setConfig(nextConfig);
+    if (isReadOnlyShare) {
+      // Enregistrer une copie d'un lien partagé fait sortir du mode lecture seule.
+      setSharedSnapshot(null);
+      window.history.replaceState({}, '', window.location.pathname);
     }
+    setConfig(nextConfig);
     setActiveProjectId(project.id);
-    setSavedProjects((prev) => {
-      const idx = prev.findIndex((p) => p.id === project.id);
-      if (idx >= 0) {
-        const clone = [...prev];
-        clone[idx] = project;
-        return clone;
-      }
-      return [project, ...prev];
-    });
-
-    try {
-      await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project }),
-      });
-    } catch {
-      // local state already saved
-    }
+    library.saveProject(project);
     return project;
   };
 
   const handleLoadProject = (proj: SavedProject) => {
     setSharedSnapshot(null);
-    if (window.location.search) {
+    setShareError(null);
+    if (window.location.search || window.location.hash) {
       window.history.replaceState({}, '', window.location.pathname);
     }
     const cloned = structuredClone(proj.config);
-    safeChangeConfig(() => cloned);
+    setConfig((prev) => {
+      setHistory((h) => ({ past: [...h.past.slice(-39), structuredClone(prev)], future: [] }));
+      return cloned;
+    });
     setSelectedModuleId(cloned.modules[0]?.id ?? 'mod-1');
     setNestingOverrides({});
-    if (proj.roomContext) {
-      setRoomContext(structuredClone(proj.roomContext));
-    }
-    setActiveProjectId(proj.id);
+    setRoomContext((prev) => ({
+      ...(proj.roomContext ? structuredClone(proj.roomContext) : createDefaultRoomContext()),
+      // La photo de la session est conservée si le projet n'en a pas.
+      photoDataUrl: proj.roomContext?.photoDataUrl ?? prev.photoDataUrl,
+    }));
+    setActiveProjectId(proj.id.startsWith('preset-') ? null : proj.id);
   };
 
-  const handleDeleteProject = async (id: string) => {
-    setSavedProjects((prev) => prev.filter((p) => p.id !== id));
+  const handleDeleteProject = (id: string) => {
+    library.deleteProject(id);
     if (activeProjectId === id) setActiveProjectId(null);
-    try {
-      await fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch {
-      // ignore offline
-    }
-  };
-
-  const handleCreateProfile = async (displayName: string, email: string) => {
-    const id = `user-${Date.now().toString(36)}`;
-    const nextProf: AtelierUserProfile = { id, displayName, email, roleLabel: 'Atelier' };
-    setProfiles((prev) => [...prev, nextProf]);
-    setActiveProfileId(id);
-    try {
-      await fetch('/api/profiles', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile: nextProf }),
-      });
-    } catch {
-      // keep local
-    }
   };
 
   const handleCreateShareLink = async (): Promise<string> => {
-    const compactPayload = encodeBase64Utf8(
-      JSON.stringify({
-        title: config.projectName,
-        authorName: activeProfile.displayName,
-        config,
-        roomContext,
-      }),
-    );
-    let shareId = `local-${Date.now().toString(36)}`;
-    try {
-      const res = await fetch('/api/shares', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: config.projectName,
-          authorName: activeProfile.displayName,
-          config,
-          roomContext,
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { snapshot?: SharedProjectSnapshot };
-        if (data.snapshot?.shareId) shareId = data.snapshot.shareId;
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const payload = {
+      title: config.projectName,
+      authorName: activeProfile.displayName,
+      config,
+      roomContext: withoutRoomPhoto(roomContext),
+    };
+    if (serverHealth.durable) {
+      try {
+        const res = await fetch('/api/shares', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { snapshot?: { shareId?: string } };
+          if (data.snapshot?.shareId) return `${base}?s=${encodeURIComponent(data.snapshot.shareId)}`;
+        }
+      } catch {
+        // repli : lien autonome
       }
-    } catch {
-      // use local fallback token
     }
-    return `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(shareId)}&d=${compactPayload}`;
+    return `${base}#p=${await encodeSharePayload(payload)}`;
   };
 
   const handleDuplicateSharedIntoAtelier = () => {
@@ -913,8 +588,17 @@ export default function App() {
     const cloned = structuredClone(sharedSnapshot.config);
     cloned.projectName = `${cloned.projectName} (copie)`;
     setSharedSnapshot(null);
+    setActiveProjectId(null);
     setConfig(cloned);
     window.history.replaceState({}, '', window.location.pathname);
+  };
+
+  const handleExportProjects = () => {
+    const day = new Date().toISOString().slice(0, 10);
+    triggerBlobDownload(
+      new Blob([library.exportProjectsJson()], { type: 'application/json' }),
+      `mes-projets-atelier-modul3d-${day}.json`,
+    );
   };
 
   const totalActualW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
@@ -941,7 +625,7 @@ export default function App() {
 
   const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
     { id: 'studio', label: 'Studio 3D' },
-    { id: 'suppliers', label: 'Tarifs & Stocks' },
+    { id: 'suppliers', label: 'Tarifs & fournisseurs' },
     { id: 'nesting', label: 'Calepinage CNC' },
     { id: 'docs', label: 'Notice, Commande & Gabarits 1:1' },
   ];
@@ -1042,7 +726,7 @@ export default function App() {
               <FolderOpen className="w-3.5 h-3.5 sm:hidden" />
               <span className="hidden md:inline">{activeProfile.displayName}</span>
               <span className="px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded">
-                {savedProjects.length}
+                {library.projects.length}
               </span>
             </button>
 
@@ -1091,6 +775,24 @@ export default function App() {
           ))}
         </div>
       </header>
+
+      {shareError && (
+        <div role="alert" className="bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 px-4 sm:px-6 lg:px-8 py-2.5 no-print">
+          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3 text-xs text-red-900 dark:text-red-200">
+            <span>{shareError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setShareError(null);
+                window.history.replaceState({}, '', window.location.pathname);
+              }}
+              className="px-2.5 py-1 font-semibold rounded-md border border-red-300 dark:border-red-800 cursor-pointer"
+            >
+              Fermer
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Read-Only Shared Project Banner */}
       {sharedSnapshot && (
@@ -1284,18 +986,10 @@ export default function App() {
             hardwareSuppliers={hardwareSuppliers}
             comparisons={comparisons}
             hardwareComparisons={hardwareComparisons}
-            fetchedAtIso={fetchedAtIso}
-            probeNotes={probeNotes}
-            isRefreshing={isRefreshing}
-            postalCode={postalCode}
-            cityLabel={cityLabel}
-            localStores={localStores}
-            selectedStoreId={selectedStoreId}
-            queueJob={queueJob}
-            onChangePostalCode={handleChangePostalCode}
-            onSelectLocalStore={handleSelectLocalStore}
-            onQueueRefresh={() => void handleQueueRefresh()}
-            onImportCsvFeed={handleImportCsvFeed}
+            catalogPriceIso={CATALOG_PRICE_BASIS_ISO}
+            priceOverrides={priceOverrides}
+            onImportPriceCsv={handleImportPriceCsv}
+            onResetPrices={handleResetPrices}
             onSelectSupplier={(id) => safeChangeConfig((prev) => ({ ...prev, selectedSupplier: id }))}
             onSelectHardwareSupplier={(id) =>
               safeChangeConfig((prev) => ({ ...prev, selectedHardwareSupplier: id }))
@@ -1366,27 +1060,38 @@ export default function App() {
       <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 py-5 px-4 sm:px-6 lg:px-8 text-xs text-zinc-500 dark:text-zinc-400 no-print">
         <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>Atelier Modul’3D — Configurateur paramétrique sur mesure au millimètre près</span>
-          <span>Prêt pour déploiement GitHub &amp; Render ({storageMode === 'postgres' ? 'Render Postgres' : 'Node.js + Express + Three.js'})</span>
+          <span>
+            {library.syncEnabled
+              ? 'Projets sauvegardés dans ce navigateur et sur le serveur'
+              : 'Projets enregistrés dans ce navigateur — pensez à les exporter'}
+          </span>
         </div>
       </footer>
 
       <ProjectLibraryModal
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
-        profiles={profiles}
+        profiles={library.profiles}
         activeProfile={activeProfile}
-        onSwitchProfile={(id) => setActiveProfileId(id)}
-        onCreateProfile={(displayName, email) => void handleCreateProfile(displayName, email)}
-        projects={savedProjects}
+        onSwitchProfile={library.switchProfile}
+        onCreateProfile={library.createProfile}
+        projects={library.projects}
+        presets={library.presets}
         activeProjectId={activeProjectId}
         currentConfig={config}
-        currentRoomContext={roomContext}
         isReadOnly={isReadOnlyShare}
-        storageMode={storageMode}
+        syncEnabled={library.syncEnabled}
+        syncState={library.syncState}
+        storageFull={library.storageFull}
+        workspaceCode={library.workspaceCode}
+        onAdoptWorkspaceCode={library.adoptWorkspaceCode}
+        onSyncNow={() => void library.syncNow()}
         onLoadProject={handleLoadProject}
         onSaveProject={handleSaveProject}
         onDeleteProject={handleDeleteProject}
         onCreateShareLink={handleCreateShareLink}
+        onExportProjects={handleExportProjects}
+        onImportProjects={library.importProjects}
       />
 
       <VariantComparatorModal

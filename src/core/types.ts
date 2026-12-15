@@ -161,7 +161,8 @@ export interface SupplierBoardOffer {
   pricePerM2Eur: number;
   inStock: boolean;
   productUrl: string;
-  sourceMode: 'live_fetch' | 'verified_catalog';
+  /** 'catalog' : prix indicatif de l'application ; 'user' : prix saisi par l'utilisateur. */
+  sourceMode: 'catalog' | 'user';
   fetchedAt: string;
 }
 
@@ -189,7 +190,6 @@ export interface SupplierProfile {
   edgeBandingPerMeterEur: number;
   deliveryBaseEur: number;
   lastUpdatedIso: string;
-  liveStatus: 'live' | 'catalog';
   offers: Record<MaterialId, SupplierBoardOffer>;
   hardware: SupplierHardwareTariff;
 }
@@ -353,40 +353,6 @@ export interface BoardLayout {
   pieces: PlacedCutPiece[];
 }
 
-export type StockStatus = 'in_stock' | 'low_stock' | 'on_order';
-
-export interface StoreStockInfo {
-  status: StockStatus;
-  qtyAvailable: number;
-  delayLabel: string;
-}
-
-export interface LocalStoreProfile {
-  storeId: string;
-  supplierId: SupplierId;
-  supplierName: string;
-  storeName: string;
-  city: string;
-  postalCode: string;
-  distanceKm: number;
-  priceMultiplier: number;
-  pickupDelay: string;
-  stockByMaterial: Record<MaterialId, StoreStockInfo>;
-}
-
-export interface RefreshQueueJob {
-  jobId: string;
-  postalCode: string;
-  storeId?: string;
-  status: 'queued' | 'running' | 'completed';
-  progressPercent: number;
-  totalTasks: number;
-  completedTasks: number;
-  startedAtIso: string;
-  completedAtIso?: string;
-  notes: string[];
-}
-
 export interface RoomOutlet {
   id: string;
   label: string;
@@ -477,10 +443,10 @@ export interface RoomCollisionWarning {
 
 export type ProjectCategory = 'banc_tv' | 'bibliotheque' | 'dressing' | 'buffet' | 'sur_mesure';
 
+/** Profil d'atelier purement local (nom affiché sur les liens de partage), sans donnée personnelle. */
 export interface AtelierUserProfile {
   id: string;
   displayName: string;
-  email: string;
   roleLabel: string;
 }
 
