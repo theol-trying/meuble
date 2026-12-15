@@ -1,13 +1,15 @@
+# Blueprint Render (appliqué seulement si le service est créé depuis ce fichier ;
+# sinon les réglages réels sont ceux du tableau de bord Render).
 services:
   - type: web
     name: atelier-modul-3d
     runtime: node
     plan: free
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 3000
+      - key: NODE_VERSION
+        value: "24"
     healthCheckPath: /api/health

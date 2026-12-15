@@ -65,7 +65,7 @@ export function ProjectLibraryModal({
   const [draftName, setDraftName] = useState(currentConfig.projectName || 'Projet sur-mesure');
   const [draftCategory, setDraftCategory] = useState<ProjectCategory>('banc_tv');
   const [draftVariant, setDraftVariant] = useState('v1 Atelier');
-  const [draftDesc, setDraftDesc] = useState('Configuration personnalisée avec quincaillerie et débit optimisé');
+  const [draftDesc] = useState('Configuration personnalisée avec quincaillerie et débit optimisé');
 
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const [newProfileName, setNewProfileName] = useState('');

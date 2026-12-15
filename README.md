@@ -12,17 +12,16 @@ Configurateur paramétrique de meubles modulaires au millimètre près avec rend
 
 ## Lancement local
 
+Node 22.18 ou plus récent (le serveur exécute directement le TypeScript).
+
 ```bash
 npm install
-npm run dev
+npm run dev        # http://localhost:3000
+npm run check      # types + tests + build
 ```
-
-Application accessible sur `http://localhost:3000`.
 
 ## Déploiement sur Render (via GitHub)
 
-1. Poussez ce dépôt sur GitHub.
-2. Sur Render, créez un **Web Service** (ou utilisez le Blueprint `render.yaml` inclus) :
-   - **Build Command** : `npm ci && npm run build`
-   - **Start Command** : `npm start`
-   - **Health Check Path** : `/api/health`
+- **Build Command** : `npm ci --include=dev && npm run build`
+- **Start Command** : `npm start`
+- **Health Check Path** : `/api/health`
