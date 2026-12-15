@@ -691,6 +691,8 @@ export default function App() {
             {/* Print */}
             <button
               type="button"
+              aria-label="Imprimer ou enregistrer le dossier en PDF"
+              title="Imprimer ou enregistrer le dossier en PDF"
               onClick={() => {
                 delete document.body.dataset.printMode;
                 window.print();

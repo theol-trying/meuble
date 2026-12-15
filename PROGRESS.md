@@ -9,8 +9,8 @@ Audit du 15/12/2026, corrections du plus au moins critique. Un commit poussé pa
 | 3 | Moteur : fonds HDF, tiroirs, plinthe, pièces hors panneau, flèche des étagères, chants, charnières | ✅ |
 | 4 | Robustesse : validation des configurations, écran d'erreur, liens de partage compacts, en-tête 1024 px | ✅ |
 | 5 | Tarifs honnêtes (fin du faux « live » et des stocks inventés, prix perso CSV, découpe en ligne au m²) + nettoyage | ✅ |
-| 6 | Tests de non-régression, CI GitHub, en-têtes HTTP, cache, vérification en prod | ⏳ |
+| 6 | Tests de non-régression, CI GitHub, en-têtes HTTP, cache, vérification en prod | ✅ |
 
-➜ REPRENDRE ICI : étape 6 (intégration continue GitHub Actions : tsc + tests + build ; README final ; tests supplémentaires), puis étape 7 (vérifier la prod, mémoire).
+➜ REPRENDRE ICI : étape 7 (vérifier la prod après déploiement : nouveau bundle, /api/health ; mettre à jour la mémoire).
 
 Sauvegarde locale : `npm run autosave` (instantané toutes les 2 min sur `refs/autosave/latest`).

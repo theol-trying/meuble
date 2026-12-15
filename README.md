@@ -1,14 +1,19 @@
 # Atelier Modul’3D — Configurateur de Meubles Sur Mesure
 
-Configurateur paramétrique de meubles modulaires au millimètre près avec rendu 3D isométrique photoréaliste (Three.js PBR), calcul mécanique de flèche (Euler-Bernoulli), optimisation de débit 2D et comparaison tarifaire connectée aux enseignes françaises (Leroy Merlin, Castorama, Brico Dépôt, Dispano).
+[![Vérifications](https://github.com/theol-trying/meuble/actions/workflows/ci.yml/badge.svg)](https://github.com/theol-trying/meuble/actions/workflows/ci.yml)
+
+Configurateur paramétrique de meubles modulaires au millimètre près : rendu 3D (Three.js PBR), liste de débit réelle, calepinage par matériau et épaisseur, contrôle de flèche des tablettes, notice et gabarits de perçage 1:1, et estimation de prix comparée entre enseignes françaises et services de découpe en ligne.
+
+En ligne : <https://meuble-3ii0.onrender.com>
 
 ## Fonctionnalités
 
 - **Paramétrage au millimètre près (mm)** : longueur globale, hauteur, profondeur, jeu de façade, piétement (patins, plinthe, pieds bois, épingle acier, suspendu), fond arrière et chants.
-- **Contraintes & calcul mécanique** : limites dimensionnelles par compartiment, charge cible (30 / 80 / 150 kg) et calcul temps réel de flèche maximale (`L/300`).
+- **Contraintes & calcul mécanique** : limites dimensionnelles par compartiment, pièces plus grandes que le panneau signalées, profondeur utile des tiroirs vérifiée ; flèche des plateaux et tablettes (poutre sur deux appuis, charge répartie par travée, assise concentrée, fluage `k_def` des panneaux sous charge permanente, limite `L/300`).
+- **Liste de débit fidèle** : fonds HDF 3 mm sur leur propre panneau, caissons de tiroir complets calés sur une coulisse standard, plinthe par aile, chants au mètre réel, charnières 2 à 5 selon la hauteur (même nombre au devis, dans la liste d'achats et au perçage).
 - **Rendu 3D isométrique & perspective PBR** : textures procédurales bois/laque/OSB/contreplaqué, animation d'ouverture des portes/tiroirs/coffres, vue éclatée et cotations 3D.
 - **Styles extérieurs & aménagements intérieurs** : Lisse, Gorge J, Shaker, Tasseaux flûtés, Verrière ; étagères, séparateurs verticaux, tiroirs intérieurs, rubans LED 2700K et amortisseurs soft-close.
-- **Tarifs fournisseurs & calepinage** : prix catalogue indicatifs (à vérifier chez le marchand), remplaçables par vos propres prix (saisie ou collage d'un tableau, gardés dans votre navigateur), optimisation de coupe avec trait de scie, export CSV et notice PDF imprimable.
+- **Tarifs fournisseurs & calepinage** : prix catalogue indicatifs datés (à vérifier chez le marchand), remplaçables par vos propres prix (saisie ou collage d'un tableau, gardés dans votre navigateur). Enseignes : panneaux entiers + prix par coupe ; services en ligne (Tosize, Ilicut, La Boutique du Bois) : découpe à la cote au m² + façonnage par pièce. Calepinage interactif avec trait de scie et sens du fil, exports SVG / DXF / G-code, CSV et dossier ZIP complet.
 - **Projets & partage** : projets enregistrés dans le navigateur (export / import `.json`), sauvegarde serveur facultative par espace anonyme protégé par clé, liens de partage en lecture seule.
 
 ## Données et confidentialité
@@ -48,6 +53,18 @@ npm install
 npm run dev        # http://localhost:3000
 npm run check      # types + tests + build
 ```
+
+## Organisation du code
+
+| Dossier | Contenu |
+|---|---|
+| `src/core/` | Moteur sans dépendance au navigateur : débit (`engine.ts`), calepinage (`nesting.ts`), perçage, prix, validation des données (`sanitize.ts`), exports |
+| `src/lib/` | Stockage navigateur, liens de partage, fusion des projets, historique annuler / rétablir |
+| `src/hooks/` | État React : bibliothèque de projets, historique, prix personnels |
+| `src/components/`, `src/three/` | Interface et scène 3D (chargées à la demande) |
+| `src/server/` | API Express (`app.ts`), stockage, espaces anonymes |
+
+Les tests (`*.test.ts`, lancés par `node --test`) couvrent le moteur, les exports, la validation, le partage et l'API HTTP ; l'intégration continue GitHub les exécute à chaque push avec la vérification des types et le build.
 
 ## Déploiement sur Render (via GitHub)
 
