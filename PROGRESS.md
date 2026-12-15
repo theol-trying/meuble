@@ -11,6 +11,6 @@ Audit du 15/12/2026, corrections du plus au moins critique. Un commit poussé pa
 | 5 | Tarifs honnêtes (fin du faux « live » et des stocks inventés, prix perso CSV, découpe en ligne au m²) + nettoyage | ✅ |
 | 6 | Tests de non-régression, CI GitHub, en-têtes HTTP, cache, vérification en prod | ✅ |
 
-➜ REPRENDRE ICI : étape 7 (vérifier la prod après déploiement : nouveau bundle, /api/health ; mettre à jour la mémoire).
+➜ REPRENDRE ICI : toutes les étapes de l'audit du 15/12/2026 sont faites et vérifiées en prod (CI verte). Reste côté propriétaire : ajouter UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN (ou DATABASE_URL) dans Render pour activer la sauvegarde serveur et les liens courts.
 
 Sauvegarde locale : `npm run autosave` (instantané toutes les 2 min sur `refs/autosave/latest`).
