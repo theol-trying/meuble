@@ -142,3 +142,25 @@ test('flèche des tablettes : matériau caché, charge par travée et fluage', (
   assert.equal(strong.status, 'ok');
   assert.ok(strong.loadKg < 150, 'charge répartie par travée');
 });
+
+test('découpe à la cote en ligne : bois au m² des pièces + façonnage par pièce', () => {
+  const cfg = createDefaultConfig();
+  const cut = buildCutList(cfg);
+  const tosize = SUPPLIERS_CATALOG.tosize;
+  assert.equal(tosize.pricingMode, 'cut_to_size');
+  const cost = calculateProjectCost(cfg, cut, tosize);
+  assert.equal(cost.cutToSize, true);
+  const pieces = cut.reduce((acc, p) => acc + p.qty, 0);
+  assert.equal(cost.piecesCount, pieces);
+  assert.equal(cost.cutServiceEur, Math.round(pieces * (tosize.cutToSize?.perPieceEur ?? 0) * 100) / 100);
+  // Bois : surface des pièces (+15 % de chute), nettement moins que des panneaux entiers.
+  const expected = cut.reduce((acc, p) => {
+    const offer = tosize.offers[p.materialId];
+    const area = Math.max(0.05, (p.lengthMm * p.widthMm) / 1e6);
+    const scale = Math.max(0.6, Math.min(1.6, p.thicknessMm / offer.thicknessMm));
+    return acc + p.qty * area * 1.15 * offer.pricePerM2Eur * scale;
+  }, 0);
+  assert.ok(Math.abs(cost.totalWoodEur - expected) < 0.05, `${cost.totalWoodEur} vs ${expected}`);
+  const gsb = calculateProjectCost(cfg, cut, SUPPLIERS_CATALOG.leroy_merlin);
+  assert.equal(gsb.cutToSize, false);
+});

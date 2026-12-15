@@ -110,8 +110,3 @@ export function readShareLocation(loc: Pick<Location, 'search' | 'hash'>): Share
     legacyPayload: params.get('d'),
   };
 }
-
-export function hasShareInLocation(loc: Pick<Location, 'search' | 'hash'>): boolean {
-  const s = readShareLocation(loc);
-  return Boolean(s.serverId || s.hashPayload || s.legacyPayload);
-}

@@ -552,9 +552,6 @@ export function createRoomFloorTexture(
   return tex;
 }
 
-export function createStudioFloorTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  return createRoomFloorTexture(maxAnisotropy, 'studio');
-}
 
 export function createContactShadowTexture(): THREE.CanvasTexture {
   const size = 256;

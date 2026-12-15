@@ -177,19 +177,29 @@ export function VariantComparatorModal({
   return (
     <div
       data-testid="variant-comparator-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="variant-comparator-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 bg-zinc-950/60 flex items-center justify-center p-4"
     >
       <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl max-w-3xl w-full p-5 sm:p-6 space-y-5 shadow-xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between gap-3 border-b border-zinc-100 dark:border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <ArrowLeftRight className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-            <h2 className="text-base font-bold text-zinc-950 dark:text-zinc-50">
+            <h2 id="variant-comparator-title" className="text-base font-bold text-zinc-950 dark:text-zinc-50">
               Comparateur côte à côte (Variante A vs Variante B)
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
+            autoFocus
             aria-label="Fermer comparateur"
             className="p-1.5 rounded-lg text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
           >

@@ -13,21 +13,11 @@ import {
   Undo2,
   User,
 } from 'lucide-react';
-import { CutlistAndNoticeSection } from './components/CutlistAndNoticeSection';
 import { DimensionsTab } from './components/DimensionsTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { DrillingTemplatesSection } from './components/DrillingTemplatesSection';
-import { InteractiveNestingBoard } from './components/InteractiveNestingBoard';
 import { MaterialsStylesTab } from './components/MaterialsStylesTab';
-import { OrderAssistantSection } from './components/OrderAssistantSection';
-import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { RoomAndArBar } from './components/RoomAndArBar';
-import {
-  SuppliersAndCuttingSection,
-  type HardwareComparisonRow,
-  type SupplierComparisonRow,
-} from './components/SuppliersAndCuttingSection';
-import { VariantComparatorModal } from './components/VariantComparatorModal';
+import type { HardwareComparisonRow, SupplierComparisonRow } from './components/SuppliersAndCuttingSection';
 import {
   buildCutList,
   calculateProjectCost,
@@ -38,18 +28,10 @@ import {
   getEffectiveModuleDims,
   validateConstraints,
 } from './core/engine';
-import { CATALOG_PRICE_BASIS_ISO, HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './core/materials';
+import { CATALOG_PRICE_BASIS_ISO, HARDWARE_SUPPLIERS_CATALOG } from './core/materials';
 import { computeInteractiveNesting } from './core/nesting';
-import {
-  applyPriceOverrides,
-  normalizePriceOverrides,
-  parsePriceCsv,
-  setPriceOverride,
-  type PriceOverrides,
-} from './core/pricing';
 import { normalizeConfig, normalizeSavedProject, withoutRoomPhoto } from './core/sanitize';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './core/roomCollision';
-import { buildCompleteProjectZip } from './core/zipExport';
 import type {
   FurnitureConfig,
   HardwareSupplierId,
@@ -60,6 +42,8 @@ import type {
   SharedProjectSnapshot,
   SupplierId,
 } from './core/types';
+import { useConfigHistory } from './hooks/useConfigHistory';
+import { usePriceOverrides } from './hooks/usePriceOverrides';
 import { useProjectLibrary, useServerHealth } from './hooks/useProjectLibrary';
 import {
   randomHexId,
@@ -81,21 +65,55 @@ import type { SceneExportHandlers } from './three/FurnitureScene';
 const FurnitureScene = lazy(() =>
   import('./three/FurnitureScene').then((m) => ({ default: m.FurnitureScene })),
 );
+// Onglets et fenêtres chargés à part : le Studio 3D s'affiche sans attendre leur code.
+const SuppliersAndCuttingSection = lazy(() =>
+  import('./components/SuppliersAndCuttingSection').then((m) => ({ default: m.SuppliersAndCuttingSection })),
+);
+const InteractiveNestingBoard = lazy(() =>
+  import('./components/InteractiveNestingBoard').then((m) => ({ default: m.InteractiveNestingBoard })),
+);
+const OrderAssistantSection = lazy(() =>
+  import('./components/OrderAssistantSection').then((m) => ({ default: m.OrderAssistantSection })),
+);
+const CutlistAndNoticeSection = lazy(() =>
+  import('./components/CutlistAndNoticeSection').then((m) => ({ default: m.CutlistAndNoticeSection })),
+);
+const DrillingTemplatesSection = lazy(() =>
+  import('./components/DrillingTemplatesSection').then((m) => ({ default: m.DrillingTemplatesSection })),
+);
+const ProjectLibraryModal = lazy(() =>
+  import('./components/ProjectLibraryModal').then((m) => ({ default: m.ProjectLibraryModal })),
+);
+const VariantComparatorModal = lazy(() =>
+  import('./components/VariantComparatorModal').then((m) => ({ default: m.VariantComparatorModal })),
+);
+
+function TabFallback() {
+  return (
+    <div className="min-h-[200px] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center text-xs text-zinc-500">
+      Chargement…
+    </div>
+  );
+}
 
 type WorkspaceTab = 'studio' | 'suppliers' | 'nesting' | 'docs';
 
-const SUPPLIER_IDS = Object.keys(SUPPLIERS_CATALOG) as SupplierId[];
 
 export default function App() {
-  const [config, setConfig] = useState<FurnitureConfig>(
-    () => normalizeConfig(readJson(STORAGE_KEYS.config)) ?? createDefaultConfig(),
-  );
+  // Lien partagé ouvert en lecture seule (le meuble de l'atelier local reste intact).
+  const [sharedSnapshot, setSharedSnapshot] = useState<SharedProjectSnapshot | null>(null);
+  const isReadOnlyShare = Boolean(sharedSnapshot);
 
-  // Undo / Redo stacks
-  const [history, setHistory] = useState<{ past: FurnitureConfig[]; future: FurnitureConfig[] }>({
-    past: [],
-    future: [],
-  });
+  // Meuble en cours + annuler / rétablir
+  const {
+    config,
+    canUndo,
+    canRedo,
+    change: safeChangeConfig,
+    replace: replaceConfig,
+    undo: handleUndo,
+    redo: handleRedo,
+  } = useConfigHistory(() => normalizeConfig(readJson(STORAGE_KEYS.config)) ?? createDefaultConfig(), isReadOnlyShare);
 
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => {
     if (typeof window !== 'undefined') {
@@ -148,23 +166,19 @@ export default function App() {
   });
   const [nestingOverrides, setNestingOverrides] = useState<Record<string, ManualPieceOverride>>({});
 
-  // Prix indicatifs du catalogue, éventuellement remplacés par les prix saisis par l'utilisateur
-  // (gardés dans son navigateur uniquement).
-  const [priceOverrides, setPriceOverrides] = useState<PriceOverrides>(() =>
-    normalizePriceOverrides(readJson(STORAGE_KEYS.priceOverrides), SUPPLIER_IDS),
-  );
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.priceOverrides, priceOverrides);
-  }, [priceOverrides]);
-  const suppliers = useMemo(() => applyPriceOverrides(SUPPLIERS_CATALOG, priceOverrides), [priceOverrides]);
+  // Prix du catalogue ou prix de l'utilisateur (gardés dans son navigateur uniquement)
+  const {
+    priceOverrides,
+    suppliers,
+    overridePrice,
+    importPriceCsv: handleImportPriceCsv,
+    resetPrices: handleResetPrices,
+  } = usePriceOverrides();
   const hardwareSuppliers = HARDWARE_SUPPLIERS_CATALOG;
 
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
-  const [sharedSnapshot, setSharedSnapshot] = useState<SharedProjectSnapshot | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
-
-  const isReadOnlyShare = Boolean(sharedSnapshot);
 
   // Persist local config (only when not viewing a read-only external share)
   useEffect(() => {
@@ -222,7 +236,7 @@ export default function App() {
         return;
       }
       setSharedSnapshot(snap);
-      setConfig(snap.config);
+      replaceConfig(snap.config);
       if (snap.roomContext) setRoomContext(snap.roomContext);
       setSelectedModuleId(snap.config.modules[0]?.id ?? 'mod-1');
       setNestingOverrides({});
@@ -233,57 +247,6 @@ export default function App() {
       cancelled = true;
     };
   }, []);
-
-  // History-aware config updater
-  const safeChangeConfig = useCallback(
-    (updater: (prev: FurnitureConfig) => FurnitureConfig) => {
-      if (isReadOnlyShare) return;
-      setConfig((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        setHistory((h) => ({
-          past: [...h.past.slice(-39), structuredClone(prev)],
-          future: [],
-        }));
-        return next;
-      });
-    },
-    [isReadOnlyShare],
-  );
-
-  const handleUndo = useCallback(() => {
-    if (isReadOnlyShare) return;
-    setHistory((h) => {
-      if (h.past.length === 0) return h;
-      const previous = h.past[h.past.length - 1];
-      const nextPast = h.past.slice(0, -1);
-      setConfig((curr) => {
-        setHistory((h2) => ({
-          past: nextPast,
-          future: [structuredClone(curr), ...h2.future.slice(0, 39)],
-        }));
-        return previous;
-      });
-      return { past: nextPast, future: h.future };
-    });
-  }, [isReadOnlyShare]);
-
-  const handleRedo = useCallback(() => {
-    if (isReadOnlyShare) return;
-    setHistory((h) => {
-      if (h.future.length === 0) return h;
-      const next = h.future[0];
-      const nextFuture = h.future.slice(1);
-      setConfig((curr) => {
-        setHistory((h2) => ({
-          past: [...h2.past.slice(-39), structuredClone(curr)],
-          future: nextFuture,
-        }));
-        return next;
-      });
-      return { past: h.past, future: nextFuture };
-    });
-  }, [isReadOnlyShare]);
 
   // Keyboard Undo / Redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
   useEffect(() => {
@@ -369,6 +332,8 @@ export default function App() {
         hardwareEur: c.hardwareEur,
         boardsCount: c.boardsCount,
         wastePercent: c.wastePercent,
+        cutToSize: c.cutToSize,
+        piecesCount: c.piecesCount,
       };
     });
     return rows.sort((a, b) => a.totalProjectEur - b.totalProjectEur);
@@ -420,27 +385,7 @@ export default function App() {
         : zone === 'front'
           ? config.frontMaterialId
           : config.hiddenMaterialId;
-    setPriceOverrides((prev) => setPriceOverride(prev, config.selectedSupplier, matId, pricePerBoardEur));
-  };
-
-  const handleImportPriceCsv = (supplierId: SupplierId, csvText: string) => {
-    const { prices, errors } = parsePriceCsv(csvText);
-    setPriceOverrides((prev) => {
-      let next = prev;
-      for (const [materialId, price] of Object.entries(prices)) {
-        next = setPriceOverride(next, supplierId, materialId as keyof typeof prices, price ?? null);
-      }
-      return next;
-    });
-    return { updated: Object.keys(prices).length, errors };
-  };
-
-  const handleResetPrices = (supplierId: SupplierId) => {
-    setPriceOverrides((prev) => {
-      const next = { ...prev };
-      delete next[supplierId];
-      return next;
-    });
+    overridePrice(config.selectedSupplier, matId, pricePerBoardEur);
   };
 
   // 3D AR & CAD exports
@@ -526,7 +471,7 @@ export default function App() {
       setSharedSnapshot(null);
       window.history.replaceState({}, '', window.location.pathname);
     }
-    setConfig(nextConfig);
+    replaceConfig(nextConfig);
     setActiveProjectId(project.id);
     library.saveProject(project);
     return project;
@@ -539,10 +484,7 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname);
     }
     const cloned = structuredClone(proj.config);
-    setConfig((prev) => {
-      setHistory((h) => ({ past: [...h.past.slice(-39), structuredClone(prev)], future: [] }));
-      return cloned;
-    });
+    replaceConfig(cloned, true);
     setSelectedModuleId(cloned.modules[0]?.id ?? 'mod-1');
     setNestingOverrides({});
     setRoomContext((prev) => ({
@@ -590,7 +532,7 @@ export default function App() {
     cloned.projectName = `${cloned.projectName} (copie)`;
     setSharedSnapshot(null);
     setActiveProjectId(null);
-    setConfig(cloned);
+    replaceConfig(cloned);
     window.history.replaceState({}, '', window.location.pathname);
   };
 
@@ -604,8 +546,9 @@ export default function App() {
 
   const totalActualW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
 
-  const handleDownloadCompleteZip = useCallback(() => {
+  const handleDownloadCompleteZip = useCallback(async () => {
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const { buildCompleteProjectZip } = await import('./core/zipExport');
     const zipBytes = buildCompleteProjectZip({
       config,
       cutList,
@@ -670,7 +613,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleUndo}
-                disabled={history.past.length === 0 || isReadOnlyShare}
+                disabled={!canUndo}
                 data-testid="btn-undo"
                 aria-label="Annuler (Ctrl+Z)"
                 title="Annuler (Ctrl+Z)"
@@ -682,7 +625,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleRedo}
-                disabled={history.future.length === 0 || isReadOnlyShare}
+                disabled={!canRedo}
                 data-testid="btn-redo"
                 aria-label="Rétablir (Ctrl+Y)"
                 title="Rétablir (Ctrl+Y)"
@@ -898,9 +841,13 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Débit CNC &amp; Chutes</div>
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {activeCost.cutToSize ? 'Découpe à la cote' : 'Débit CNC & Chutes'}
+                </div>
                 <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50 mt-0.5">
-                  {activeCost.boardsCount} panneau{activeCost.boardsCount > 1 ? 'x' : ''} · {activeCost.wastePercent}%
+                  {activeCost.cutToSize
+                    ? `${activeCost.piecesCount} pièces · +${activeCost.wastePercent}%`
+                    : `${activeCost.boardsCount} panneau${activeCost.boardsCount > 1 ? 'x' : ''} · ${activeCost.wastePercent}%`}
                 </div>
               </div>
               <div>
@@ -984,6 +931,7 @@ export default function App() {
 
         {/* TAB 2: Suppliers & Local Stocks */}
         <div className={workspaceTab === 'suppliers' ? 'block' : 'hidden print:block'}>
+          <Suspense fallback={<TabFallback />}>
           <SuppliersAndCuttingSection
             config={config}
             cost={activeCost}
@@ -1004,6 +952,7 @@ export default function App() {
             onOpenComparator={() => setComparatorOpen(true)}
             readOnly={isReadOnlyShare}
           />
+          </Suspense>
         </div>
 
         {/* TAB 3: Interactive CNC Nesting (Price <-> CNC Synced) */}
@@ -1025,6 +974,7 @@ export default function App() {
           </div>
 
           <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-6">
+            <Suspense fallback={<TabFallback />}>
             <InteractiveNestingBoard
               config={config}
               cutList={cutList}
@@ -1039,11 +989,13 @@ export default function App() {
               onChangeOverrides={setNestingOverrides}
               readOnly={isReadOnlyShare}
             />
+            </Suspense>
           </div>
         </div>
 
         {/* TAB 4: Notice, Order Assistant, Consumables, QR Labels & 1:1 Drilling Templates */}
         <div className={workspaceTab === 'docs' ? 'block space-y-6' : 'hidden print:block space-y-6'}>
+          <Suspense fallback={<TabFallback />}>
           <OrderAssistantSection
             config={config}
             cutList={cutList}
@@ -1059,6 +1011,7 @@ export default function App() {
             activeStepFilter={activeStepFilter}
           />
           <DrillingTemplatesSection config={config} />
+          </Suspense>
         </div>
       </main>
 
@@ -1073,6 +1026,8 @@ export default function App() {
         </div>
       </footer>
 
+      {libraryOpen && (
+      <Suspense fallback={null}>
       <ProjectLibraryModal
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
@@ -1098,7 +1053,11 @@ export default function App() {
         onExportProjects={handleExportProjects}
         onImportProjects={library.importProjects}
       />
+      </Suspense>
+      )}
 
+      {comparatorOpen && (
+      <Suspense fallback={null}>
       <VariantComparatorModal
         open={comparatorOpen}
         onClose={() => setComparatorOpen(false)}
@@ -1109,6 +1068,8 @@ export default function App() {
         onApplyVariantB={(next) => safeChangeConfig(() => next)}
         readOnly={isReadOnlyShare}
       />
+      </Suspense>
+      )}
     </div>
   );
 }

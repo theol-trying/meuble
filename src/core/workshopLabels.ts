@@ -255,7 +255,7 @@ function getStepForCode(code: string): { step: number; title: string } {
 }
 
 export function buildWorkshopLabels(
-  config: FurnitureConfig,
+  _config: FurnitureConfig,
   cutList: CutPiece[],
   nestingBoards: BoardLayout[],
   baseUrl = 'https://meuble-3ii0.onrender.com',

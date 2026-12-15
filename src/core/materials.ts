@@ -364,6 +364,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     deliveryBaseEur: 29.0,
     lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
     offers: makeOffers('TS', 'https://www.tosize.fr/', 1.07, CATALOG_PRICE_BASIS_ISO),
+    pricingMode: 'cut_to_size',
+    cutToSize: { wasteFactor: 1.15, perPieceEur: 1.35, minPieceAreaM2: 0.05 },
     hardware: {
       hingePairEur: 9.5,
       softCloseUpgradeEur: 5.0,
@@ -389,6 +391,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     deliveryBaseEur: 49.0,
     lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
     offers: makeOffers('LB', 'https://www.laboutiquedubois.com/', 1.11, CATALOG_PRICE_BASIS_ISO),
+    pricingMode: 'cut_to_size',
+    cutToSize: { wasteFactor: 1.15, perPieceEur: 1.4, minPieceAreaM2: 0.05 },
     hardware: {
       hingePairEur: 10.9,
       softCloseUpgradeEur: 5.5,
@@ -414,6 +418,8 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     deliveryBaseEur: 39.0,
     lastUpdatedIso: CATALOG_PRICE_BASIS_ISO,
     offers: makeOffers('IL', 'https://www.ilicut.com/', 1.05, CATALOG_PRICE_BASIS_ISO),
+    pricingMode: 'cut_to_size',
+    cutToSize: { wasteFactor: 1.15, perPieceEur: 1.25, minPieceAreaM2: 0.05 },
     hardware: {
       hingePairEur: 9.8,
       softCloseUpgradeEur: 4.8,

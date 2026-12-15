@@ -1033,18 +1033,33 @@ export function calculateProjectCost(
     Math.max(0.6, Math.min(1.6, selectedThick / Math.max(1, offerThick)));
   const woodByZone = { visible: 0, front: 0, hidden: 0 };
   let totalCuts = 0;
-  for (const b of boards) {
-    const offer = supplier.offers[b.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[b.materialId];
-    woodByZone[b.zone] += offer.pricePerBoardEur * priceScale(b.thicknessMm, offer.thicknessMm);
-    totalCuts += estimateBoardCuts(b);
+  let cutServiceRaw = 0;
+  const piecesCount = cutList.reduce((acc, p) => acc + p.qty, 0);
+  const cutToSize = supplier.pricingMode === 'cut_to_size' && supplier.cutToSize ? supplier.cutToSize : null;
+  if (cutToSize) {
+    // Découpe à la cote : surface des pièces (minimum facturé par pièce) + part de chute + façonnage.
+    for (const piece of cutList) {
+      const offer = supplier.offers[piece.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[piece.materialId];
+      const areaM2 = Math.max(cutToSize.minPieceAreaM2, (piece.lengthMm * piece.widthMm) / 1_000_000);
+      woodByZone[piece.zone] +=
+        piece.qty * areaM2 * cutToSize.wasteFactor * offer.pricePerM2Eur * priceScale(piece.thicknessMm, offer.thicknessMm);
+    }
+    totalCuts = piecesCount;
+    cutServiceRaw = piecesCount * cutToSize.perPieceEur;
+  } else {
+    for (const b of boards) {
+      const offer = supplier.offers[b.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[b.materialId];
+      woodByZone[b.zone] += offer.pricePerBoardEur * priceScale(b.thicknessMm, offer.thicknessMm);
+      totalCuts += estimateBoardCuts(b);
+    }
+    cutServiceRaw = Math.max(0, totalCuts - supplier.freeCutsThreshold) * supplier.cutPricePerCutEur;
   }
   const woodVisibleEur = Math.round(woodByZone.visible * 100) / 100;
   const woodFrontEur = Math.round(woodByZone.front * 100) / 100;
   const woodHiddenEur = Math.round(woodByZone.hidden * 100) / 100;
 
   const totalWoodEur = Math.round((woodVisibleEur + woodFrontEur + woodHiddenEur) * 100) / 100;
-  const billableCuts = Math.max(0, totalCuts - supplier.freeCutsThreshold);
-  const cutServiceEur = Math.round(billableCuts * supplier.cutPricePerCutEur * 100) / 100;
+  const cutServiceEur = Math.round(cutServiceRaw * 100) / 100;
 
   const edgeBandingEur =
     config.edgeBanding === 'brut'
@@ -1128,7 +1143,11 @@ export function calculateProjectCost(
 
   const totalUsedArea = boards.reduce((acc, b) => acc + b.pieces.reduce((pAcc, p) => pAcc + p.lengthMm * p.widthMm, 0), 0);
   const totalBoardArea = boards.reduce((acc, b) => acc + b.boardLengthMm * b.boardWidthMm, 0);
-  const wastePercent = totalBoardArea > 0 ? Math.max(0, Math.round((1 - totalUsedArea / totalBoardArea) * 100)) : 0;
+  const wastePercent = cutToSize
+    ? Math.round((cutToSize.wasteFactor - 1) * 100)
+    : totalBoardArea > 0
+      ? Math.max(0, Math.round((1 - totalUsedArea / totalBoardArea) * 100))
+      : 0;
 
   const totalProjectEur = Math.round((totalWoodEur + cutServiceEur + edgeBandingEur + hardwareEur + finishEur) * 100) / 100;
 
@@ -1147,6 +1166,8 @@ export function calculateProjectCost(
     wastePercent,
     estimatedWeightKg: Math.round((woodMassKg + hardwareMassKg) * 10) / 10,
     packedBoards: allBoards,
+    cutToSize: cutToSize !== null,
+    piecesCount,
   };
 }
 

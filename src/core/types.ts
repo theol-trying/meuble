@@ -200,6 +200,19 @@ export interface SupplierProfile {
   lastUpdatedIso: string;
   offers: Record<MaterialId, SupplierBoardOffer>;
   hardware: SupplierHardwareTariff;
+  /**
+   * 'board' (défaut) : on achète des panneaux entiers puis on paie chaque coupe (GSB, négoce).
+   * 'cut_to_size' : service de découpe à la cote en ligne, facturé à la surface des pièces + par pièce.
+   */
+  pricingMode?: 'board' | 'cut_to_size';
+  cutToSize?: {
+    /** Majoration de surface facturée pour la chute (1,15 = +15 %). */
+    wasteFactor: number;
+    /** Prix de façonnage par pièce découpée. */
+    perPieceEur: number;
+    /** Surface minimale facturée par pièce (m²). */
+    minPieceAreaM2: number;
+  };
 }
 
 export interface HardwareSupplierProfile {
@@ -319,6 +332,9 @@ export interface CostBreakdown {
   wastePercent: number;
   estimatedWeightKg: number;
   packedBoards: PackedBoard[];
+  /** Découpe à la cote : bois facturé au m² des pièces, pas de panneaux entiers à acheter. */
+  cutToSize: boolean;
+  piecesCount: number;
 }
 
 export interface ManualPieceOverride {
