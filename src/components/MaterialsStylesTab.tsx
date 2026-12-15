@@ -8,6 +8,7 @@ import type {
   HandleStyle,
   MaterialId,
   ModuleConfig,
+  PlumbingCutout,
 } from '../core/types';
 
 interface MaterialsStylesTabProps {
@@ -408,6 +409,61 @@ export function MaterialsStylesTab({
                     />
                     <span>Soft-close</span>
                   </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="toggle-wardrobe-rod"
+                      checked={Boolean(selectedModule.interior.wardrobeRod)}
+                      onChange={(e) =>
+                        updateModule(selectedModule.id, (m) => ({
+                          ...m,
+                          interior: { ...m.interior, wardrobeRod: e.target.checked },
+                        }))
+                      }
+                      className="rounded border-zinc-400"
+                    />
+                    <span>Tringle penderie ovale</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="toggle-trouser-rack"
+                      checked={Boolean(selectedModule.interior.trouserRack)}
+                      onChange={(e) =>
+                        updateModule(selectedModule.id, (m) => ({
+                          ...m,
+                          interior: { ...m.interior, trouserRack: e.target.checked },
+                        }))
+                      }
+                      className="rounded border-zinc-400"
+                    />
+                    <span>Porte-pantalons coulissant</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label htmlFor="plumbing-cutout-select" className="block text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
+                    Découpe plomberie / gaine technique (buanderie / SDB)
+                  </label>
+                  <select
+                    id="plumbing-cutout-select"
+                    data-testid="select-plumbing-cutout"
+                    value={selectedModule.interior.plumbingCutout ?? 'none'}
+                    onChange={(e) =>
+                      updateModule(selectedModule.id, (m) => ({
+                        ...m,
+                        interior: { ...m.interior, plumbingCutout: e.target.value as PlumbingCutout },
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
+                  >
+                    <option value="none">Aucune découpe technique</option>
+                    <option value="rear_left">Passage arrière gauche (130×130 mm)</option>
+                    <option value="rear_center">Passage arrière centré (130×130 mm)</option>
+                    <option value="rear_right">Passage arrière droit (130×130 mm)</option>
+                  </select>
                 </div>
               </div>
             </div>

@@ -55,6 +55,10 @@ interface ExpandablePiece {
   lengthMm: number;
   widthMm: number;
   grainLocked: boolean;
+  bevelAngleDeg?: number;
+  cutShape?: 'rect' | 'trapezoid' | 'mitre';
+  slopeLeftMm?: number;
+  slopeRightMm?: number;
 }
 
 function autoNestZone(
@@ -140,6 +144,10 @@ function autoNestZone(
               grainLocked: grainLock,
               hasCollision: false,
               outOfBounds: false,
+              bevelAngleDeg: item.bevelAngleDeg,
+              cutShape: item.cutShape,
+              slopeLeftMm: item.slopeLeftMm,
+              slopeRightMm: item.slopeRightMm,
             };
             shelf.usedXMm = xStart + ori.w;
             board.pieces.push(placedPiece);
@@ -173,6 +181,10 @@ function autoNestZone(
             grainLocked: grainLock,
             hasCollision: false,
             outOfBounds: false,
+            bevelAngleDeg: item.bevelAngleDeg,
+            cutShape: item.cutShape,
+            slopeLeftMm: item.slopeLeftMm,
+            slopeRightMm: item.slopeRightMm,
           };
           board.pieces.push(placedPiece);
           break;
@@ -202,6 +214,10 @@ function autoNestZone(
         grainLocked: grainLock,
         hasCollision: false,
         outOfBounds: ori.w > boardLengthMm || ori.h > boardWidthMm,
+        bevelAngleDeg: item.bevelAngleDeg,
+        cutShape: item.cutShape,
+        slopeLeftMm: item.slopeLeftMm,
+        slopeRightMm: item.slopeRightMm,
       };
       board.pieces.push(placedPiece);
     }
@@ -271,6 +287,10 @@ export function computeInteractiveNesting(
         lengthMm: row.lengthMm,
         widthMm: row.widthMm,
         grainLocked: locked,
+        bevelAngleDeg: row.bevelAngleDeg,
+        cutShape: row.cutShape,
+        slopeLeftMm: row.slopeLeftMm,
+        slopeRightMm: row.slopeRightMm,
       });
     }
   }
@@ -401,13 +421,25 @@ export function generateNestingSvg(boards: BoardLayout[], kerfMm: number): strin
       const { wMm, hMm } = getPlacedDimensions(p);
       const fill = p.hasCollision || p.outOfBounds ? '#fecaca' : '#fef3c7';
       const stroke = p.hasCollision || p.outOfBounds ? '#dc2626' : '#92400e';
-      elements.push(
-        `  <rect x="${p.xMm}" y="${p.yMm}" width="${wMm}" height="${hMm}" fill="${fill}" stroke="${stroke}" stroke-width="2" />`,
-      );
+      if (p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated) {
+        const hL = Math.min(hMm, p.slopeLeftMm);
+        const hR = Math.min(hMm, p.slopeRightMm);
+        const yBot = p.yMm + hMm;
+        const pts = `${p.xMm},${yBot} ${p.xMm + wMm},${yBot} ${p.xMm + wMm},${yBot - hR} ${p.xMm},${yBot - hL}`;
+        elements.push(
+          `  <rect x="${p.xMm}" y="${p.yMm}" width="${wMm}" height="${hMm}" fill="none" stroke="${stroke}" stroke-width="1" stroke-dasharray="8 6" />`,
+          `  <polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="2.5" />`,
+        );
+      } else {
+        elements.push(
+          `  <rect x="${p.xMm}" y="${p.yMm}" width="${wMm}" height="${hMm}" fill="${fill}" stroke="${stroke}" stroke-width="2" />`,
+        );
+      }
       const cx = p.xMm + wMm / 2;
       const cy = p.yMm + hMm / 2;
+      const bevelNote = p.bevelAngleDeg ? ` [Biais ${p.bevelAngleDeg}°]` : '';
       elements.push(
-        `  <text x="${cx}" y="${cy - 8}" text-anchor="middle" font-family="monospace" font-size="28" font-weight="bold" fill="#18181b">${p.uid}${p.rotated ? ' [R90]' : ''}</text>`,
+        `  <text x="${cx}" y="${cy - 8}" text-anchor="middle" font-family="monospace" font-size="28" font-weight="bold" fill="#18181b">${p.uid}${p.rotated ? ' [R90]' : ''}${bevelNote}</text>`,
       );
       elements.push(
         `  <text x="${cx}" y="${cy + 24}" text-anchor="middle" font-family="monospace" font-size="22" fill="#52525b">${wMm} x ${hMm} mm</text>`,
@@ -446,7 +478,7 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
     '2',
     'LAYER',
     '70',
-    '3',
+    '7',
     '0',
     'LAYER',
     '2',
@@ -470,6 +502,46 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
     '0',
     'LAYER',
     '2',
+    'DADO_BACK_3X8',
+    '70',
+    '0',
+    '62',
+    '4',
+    '6',
+    'CONTINUOUS',
+    '0',
+    'LAYER',
+    '2',
+    'POCKET_HINGE_35MM',
+    '70',
+    '0',
+    '62',
+    '5',
+    '6',
+    'CONTINUOUS',
+    '0',
+    'LAYER',
+    '2',
+    'DRILL_SYS32_5MM',
+    '70',
+    '0',
+    '62',
+    '6',
+    '6',
+    'CONTINUOUS',
+    '0',
+    'LAYER',
+    '2',
+    'DRILL_DOWEL_8MM',
+    '70',
+    '0',
+    '62',
+    '2',
+    '6',
+    'CONTINUOUS',
+    '0',
+    'LAYER',
+    '2',
     'LABELS',
     '70',
     '0',
@@ -487,33 +559,49 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
     'ENTITIES',
   ];
 
+  const addLine = (layer: string, x1: number, y1: number, x2: number, y2: number) => {
+    lines.push(
+      '0',
+      'LINE',
+      '8',
+      layer,
+      '10',
+      x1.toFixed(2),
+      '20',
+      y1.toFixed(2),
+      '30',
+      '0.0',
+      '11',
+      x2.toFixed(2),
+      '21',
+      y2.toFixed(2),
+      '31',
+      '0.0',
+    );
+  };
+
   const addRect = (layer: string, x: number, y: number, w: number, h: number) => {
-    const segs: Array<[number, number, number, number]> = [
-      [x, y, x + w, y],
-      [x + w, y, x + w, y + h],
-      [x + w, y + h, x, y + h],
-      [x, y + h, x, y],
-    ];
-    for (const [x1, y1, x2, y2] of segs) {
-      lines.push(
-        '0',
-        'LINE',
-        '8',
-        layer,
-        '10',
-        x1.toFixed(2),
-        '20',
-        y1.toFixed(2),
-        '30',
-        '0.0',
-        '11',
-        x2.toFixed(2),
-        '21',
-        y2.toFixed(2),
-        '31',
-        '0.0',
-      );
-    }
+    addLine(layer, x, y, x + w, y);
+    addLine(layer, x + w, y, x + w, y + h);
+    addLine(layer, x + w, y + h, x, y + h);
+    addLine(layer, x, y + h, x, y);
+  };
+
+  const addCircle = (layer: string, cx: number, cy: number, radius: number) => {
+    lines.push(
+      '0',
+      'CIRCLE',
+      '8',
+      layer,
+      '10',
+      cx.toFixed(2),
+      '20',
+      cy.toFixed(2),
+      '30',
+      '0.0',
+      '40',
+      radius.toFixed(2),
+    );
   };
 
   const addText = (layer: string, x: number, y: number, height: number, text: string) => {
@@ -550,8 +638,47 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
       const { wMm, hMm } = getPlacedDimensions(p);
       // Convert top-origin SVG y to bottom-origin CAD y
       const cadY = offsetY + (board.boardWidthMm - p.yMm - hMm);
-      addRect('CUT_PIECES', p.xMm, cadY, wMm, hMm);
-      addText('LABELS', p.xMm + 16, cadY + hMm / 2, 24, `${p.uid} (${wMm}x${hMm})`);
+
+      if (p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated) {
+        const hL = Math.min(hMm, p.slopeLeftMm);
+        const hR = Math.min(hMm, p.slopeRightMm);
+        addLine('CUT_PIECES', p.xMm, cadY, p.xMm + wMm, cadY);
+        addLine('CUT_PIECES', p.xMm + wMm, cadY, p.xMm + wMm, cadY + hR);
+        addLine('CUT_PIECES', p.xMm + wMm, cadY + hR, p.xMm, cadY + hL);
+        addLine('CUT_PIECES', p.xMm, cadY + hL, p.xMm, cadY);
+      } else {
+        addRect('CUT_PIECES', p.xMm, cadY, wMm, hMm);
+      }
+
+      // CNC machining layers by part code
+      const suffix = p.code.split('-')[1] ?? '';
+      if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
+        // Back panel dado groove (12 mm from rear edge, 4 mm wide, 8 mm deep)
+        addRect('DADO_BACK_3X8', p.xMm + 10, cadY + hMm - 16, Math.max(40, wMm - 20), 4);
+        // System 32 shelf holes Ø5 mm along front & rear rows
+        const stepCount = Math.max(2, Math.floor((wMm - 128) / 32));
+        for (let s = 0; s < Math.min(18, stepCount); s++) {
+          const hx = p.xMm + 64 + s * 32;
+          addCircle('DRILL_SYS32_5MM', hx, cadY + 37, 2.5);
+          if (hMm > 140) addCircle('DRILL_SYS32_5MM', hx, cadY + hMm - 37, 2.5);
+        }
+        // Ø8 mm dowel centers along bottom/top edges
+        addCircle('DRILL_DOWEL_8MM', p.xMm + 9, cadY + 32, 4);
+        addCircle('DRILL_DOWEL_8MM', p.xMm + 9, cadY + Math.max(64, hMm - 32), 4);
+        addCircle('DRILL_DOWEL_8MM', p.xMm + Math.max(30, wMm - 9), cadY + 32, 4);
+        addCircle('DRILL_DOWEL_8MM', p.xMm + Math.max(30, wMm - 9), cadY + Math.max(64, hMm - 32), 4);
+      } else if (suffix === 'P' || suffix === 'P2') {
+        // Euro hinge cups Ø35 mm (K=5 -> center 22.5 mm from hinge edge)
+        const cupY1 = cadY + Math.min(100, hMm * 0.25);
+        const cupY2 = cadY + Math.max(hMm - 100, hMm * 0.75);
+        addCircle('POCKET_HINGE_35MM', p.xMm + 22.5, cupY1, 17.5);
+        addCircle('POCKET_HINGE_35MM', p.xMm + 22.5, cupY2, 17.5);
+      } else if (suffix === 'H' || suffix === 'F') {
+        addRect('DADO_BACK_3X8', p.xMm + 5, cadY + hMm - 16, Math.max(40, wMm - 10), 4);
+      }
+
+      const bevelTag = p.bevelAngleDeg ? ` [Biais ${p.bevelAngleDeg}deg]` : '';
+      addText('LABELS', p.xMm + 16, cadY + hMm / 2, 24, `${p.uid} (${wMm}x${hMm})${bevelTag}`);
     }
 
     offsetY += board.boardWidthMm + 250;
@@ -559,4 +686,66 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
 
   lines.push('0', 'ENDSEC', '0', 'EOF');
   return lines.join('\n');
+}
+
+export function generateNestingGcode(boards: BoardLayout[], kerfMm: number): string {
+  const out: string[] = [
+    '(Atelier Modul 3D - G-Code 3 axes GRBL/ISO)',
+    '(Unites: Millimetres | Origine XY: coin inferieur gauche panneau | Z0: dessus panneau)',
+    'G21',
+    'G90',
+    'G17',
+    'G00 Z15.000',
+  ];
+
+  for (const board of boards) {
+    out.push('');
+    out.push(`(=== PANNEAU #${board.boardIndex} : ${board.materialName} ${board.boardLengthMm}x${board.boardWidthMm}x${board.thicknessMm}mm | Trait ${kerfMm}mm ===)`);
+    out.push('M03 S16000');
+
+    // Pass 1: Drilling Ø5 mm System 32 & Ø35 mm hinge pockets
+    for (const p of board.pieces) {
+      const { wMm, hMm } = getPlacedDimensions(p);
+      const cadY = board.boardWidthMm - p.yMm - hMm;
+      const suffix = p.code.split('-')[1] ?? '';
+
+      if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
+        out.push(`(Percage Sys32 sur ${p.uid})`);
+        const steps = Math.min(10, Math.max(2, Math.floor((wMm - 128) / 32)));
+        for (let s = 0; s < steps; s++) {
+          const hx = p.xMm + 64 + s * 32;
+          out.push(`G00 X${hx.toFixed(2)} Y${(cadY + 37).toFixed(2)}`);
+          out.push('G01 Z-12.000 F450');
+          out.push('G00 Z5.000');
+        }
+      } else if (suffix === 'P' || suffix === 'P2') {
+        out.push(`(Cuvette charniere Ø35 prof 12.5mm sur ${p.uid})`);
+        for (const hy of [cadY + Math.min(100, hMm * 0.25), cadY + Math.max(hMm - 100, hMm * 0.75)]) {
+          out.push(`G00 X${(p.xMm + 22.5).toFixed(2)} Y${hy.toFixed(2)}`);
+          out.push('G01 Z-12.500 F300');
+          out.push('G00 Z5.000');
+        }
+      }
+    }
+
+    // Pass 2: Full-depth contour cutting
+    const cutDepth = -(board.thicknessMm + 0.5);
+    for (const p of board.pieces) {
+      const { wMm, hMm } = getPlacedDimensions(p);
+      const cadY = board.boardWidthMm - p.yMm - hMm;
+      out.push(`(Contour ${p.uid} ${wMm}x${hMm})`);
+      out.push(`G00 X${p.xMm.toFixed(2)} Y${cadY.toFixed(2)}`);
+      out.push(`G01 Z${cutDepth.toFixed(2)} F600`);
+      out.push(`G01 X${(p.xMm + wMm).toFixed(2)} Y${cadY.toFixed(2)} F1800`);
+      out.push(`G01 X${(p.xMm + wMm).toFixed(2)} Y${(cadY + hMm).toFixed(2)}`);
+      out.push(`G01 X${p.xMm.toFixed(2)} Y${(cadY + hMm).toFixed(2)}`);
+      out.push(`G01 X${p.xMm.toFixed(2)} Y${cadY.toFixed(2)}`);
+      out.push('G00 Z15.000');
+    }
+  }
+
+  out.push('M05');
+  out.push('G00 X0.000 Y0.000');
+  out.push('M30');
+  return out.join('\n');
 }

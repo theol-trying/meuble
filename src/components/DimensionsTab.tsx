@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
-import { clampMm, getEffectiveModuleDims } from '../core/engine';
+import {
+  applyMansardToConfig,
+  clampMm,
+  getEffectiveModuleDims,
+  getModuleSlopeHeights,
+} from '../core/engine';
 import type {
   BackPanelType,
   BaseStyle,
@@ -9,6 +14,7 @@ import type {
   FurnitureConfig,
   LayoutShape,
   ModuleConfig,
+  ModuleLevel,
   ModuleWing,
   StructuralCheck,
 } from '../core/types';
@@ -95,6 +101,8 @@ export function DimensionsTab({
       heightMm: config.defaultHeightMm,
       depthMm: config.defaultDepthMm,
       wing: 'main',
+      level: 'base',
+      elevationMm: 1450,
       constraints: {
         minWidthMm: 350,
         maxWidthMm: 1400,
@@ -400,6 +408,72 @@ export function DimensionsTab({
                 </select>
               </div>
             </div>
+
+            {/* Mansard / Under-Stairs Slope Envelope */}
+            <div className="border-t border-zinc-100 dark:border-zinc-800 pt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-mansard"
+                    checked={Boolean(config.mansardEnabled)}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      const leftH = config.mansardLeftHeightMm ?? config.defaultHeightMm;
+                      const rightH = config.mansardRightHeightMm ?? Math.max(450, Math.round(config.defaultHeightMm * 0.65));
+                      onChangeConfig((prev) => applyMansardToConfig(prev, on, leftH, rightH));
+                    }}
+                    className="rounded border-zinc-400"
+                  />
+                  <span>Sous-pente / Sous-escalier (coupe biaise auto)</span>
+                </label>
+              </div>
+
+              {config.mansardEnabled && (
+                <div className="grid grid-cols-2 gap-2.5 pl-1">
+                  <div>
+                    <label htmlFor="mansard-left-mm" className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                      Hauteur gauche (mm)
+                    </label>
+                    <input
+                      id="mansard-left-mm"
+                      data-testid="input-mansard-left"
+                      type="number"
+                      min={300}
+                      max={2400}
+                      step={10}
+                      value={config.mansardLeftHeightMm ?? config.defaultHeightMm}
+                      onChange={(e) => {
+                        const lh = clampMm(Number(e.target.value), 300, 2400);
+                        const rh = config.mansardRightHeightMm ?? config.defaultHeightMm;
+                        onChangeConfig((prev) => applyMansardToConfig(prev, true, lh, rh));
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold bg-transparent border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="mansard-right-mm" className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                      Hauteur droite (mm)
+                    </label>
+                    <input
+                      id="mansard-right-mm"
+                      data-testid="input-mansard-right"
+                      type="number"
+                      min={300}
+                      max={2400}
+                      step={10}
+                      value={config.mansardRightHeightMm ?? Math.max(450, Math.round(config.defaultHeightMm * 0.65))}
+                      onChange={(e) => {
+                        const rh = clampMm(Number(e.target.value), 300, 2400);
+                        const lh = config.mansardLeftHeightMm ?? config.defaultHeightMm;
+                        onChangeConfig((prev) => applyMansardToConfig(prev, true, lh, rh));
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold bg-transparent border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -442,6 +516,8 @@ export function DimensionsTab({
                   ? ' 90°D'
                   : ' 90°G'
                 : '';
+            const levelBadge =
+              mod.level === 'upper_wall' ? ' · Haut' : mod.level === 'column' ? ' · Col.' : '';
             return (
               <button
                 key={mod.id}
@@ -455,7 +531,7 @@ export function DimensionsTab({
               >
                 {idx + 1}. {mod.name}{' '}
                 <span className="font-mono text-[10px] opacity-70">
-                  ({d.widthMm}{wingBadge})
+                  ({d.widthMm}{wingBadge}{levelBadge})
                 </span>
               </button>
             );
@@ -542,7 +618,7 @@ export function DimensionsTab({
                   min={250}
                   max={2400}
                   step={1}
-                  disabled={config.syncDimensions}
+                  disabled={config.syncDimensions && selectedModule.level !== 'column' && selectedModule.level !== 'upper_wall'}
                   value={selectedDims.heightMm}
                   onChange={(e) => {
                     const h = Math.max(250, Math.round(Number(e.target.value) || 600));
@@ -562,7 +638,7 @@ export function DimensionsTab({
                   min={200}
                   max={700}
                   step={1}
-                  disabled={config.syncDimensions}
+                  disabled={config.syncDimensions && selectedModule.level !== 'column' && selectedModule.level !== 'upper_wall'}
                   value={selectedDims.depthMm}
                   onChange={(e) => {
                     const d = Math.max(200, Math.round(Number(e.target.value) || 440));
@@ -572,6 +648,128 @@ export function DimensionsTab({
                 />
               </div>
             </div>
+
+            {/* Multi-level Composition & Per-module Mansard */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div>
+                <label htmlFor="mod-level-select" className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                  Implantation verticale (multi-niveaux)
+                </label>
+                <select
+                  id="mod-level-select"
+                  data-testid="select-module-level"
+                  value={selectedModule.level ?? 'base'}
+                  onChange={(e) => {
+                    const lvl = e.target.value as ModuleLevel;
+                    updateModule(selectedModule.id, (m) => ({
+                      ...m,
+                      level: lvl,
+                      heightMm:
+                        lvl === 'column'
+                          ? Math.max(m.heightMm, 2000)
+                          : lvl === 'upper_wall'
+                            ? Math.min(m.heightMm, 450)
+                            : m.heightMm,
+                      depthMm: lvl === 'upper_wall' ? Math.min(m.depthMm, 340) : m.depthMm,
+                      elevationMm: lvl === 'upper_wall' ? m.elevationMm ?? 1450 : m.elevationMm,
+                    }));
+                  }}
+                  className="w-full px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="base">Caisson bas (au sol)</option>
+                  <option value="column">Colonne toute hauteur</option>
+                  <option value="upper_wall">Meuble haut / Pont TV suspendu</option>
+                </select>
+              </div>
+
+              {selectedModule.level === 'upper_wall' ? (
+                <div>
+                  <label htmlFor="mod-elevation-mm" className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1">
+                    Hauteur de pose sous caisson (mm)
+                  </label>
+                  <input
+                    id="mod-elevation-mm"
+                    data-testid="input-module-elevation"
+                    type="number"
+                    min={800}
+                    max={2200}
+                    step={20}
+                    value={selectedModule.elevationMm ?? 1450}
+                    onChange={(e) =>
+                      updateModule(selectedModule.id, (m) => ({
+                        ...m,
+                        elevationMm: clampMm(Number(e.target.value), 800, 2200),
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs font-mono font-semibold bg-transparent border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
+                  />
+                </div>
+              ) : (
+                <div className="flex items-end">
+                  <label className="flex items-center gap-2 w-full px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedModule.slopeEnabled)}
+                      onChange={(e) =>
+                        updateModule(selectedModule.id, (m) => ({
+                          ...m,
+                          slopeEnabled: e.target.checked,
+                          slopeLeftHeightMm: m.slopeLeftHeightMm ?? selectedDims.heightMm,
+                          slopeRightHeightMm:
+                            m.slopeRightHeightMm ?? Math.max(350, Math.round(selectedDims.heightMm * 0.7)),
+                        }))
+                      }
+                      className="rounded border-zinc-400"
+                    />
+                    <span className="truncate">Pente sur ce module</span>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {selectedModule.slopeEnabled && selectedModule.level !== 'upper_wall' && (() => {
+              const sl = getModuleSlopeHeights(selectedModule, config, selectedDims.heightMm);
+              return (
+                <div className="grid grid-cols-2 gap-2.5 bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700 rounded-lg p-2.5 text-xs">
+                  <div>
+                    <label className="block text-[10px] text-zinc-500 mb-0.5">Côté gauche (mm)</label>
+                    <input
+                      type="number"
+                      min={250}
+                      max={2400}
+                      step={5}
+                      value={sl.leftHeightMm}
+                      onChange={(e) =>
+                        updateModule(selectedModule.id, (m) => ({
+                          ...m,
+                          slopeLeftHeightMm: clampMm(Number(e.target.value), 250, 2400),
+                        }))
+                      }
+                      className="w-full px-2 py-1 font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-zinc-500 mb-0.5">
+                      Côté droit (mm){sl.isSloped ? ` · Biais ${sl.bevelAngleDeg}°` : ''}
+                    </label>
+                    <input
+                      type="number"
+                      min={250}
+                      max={2400}
+                      step={5}
+                      value={sl.rightHeightMm}
+                      onChange={(e) =>
+                        updateModule(selectedModule.id, (m) => ({
+                          ...m,
+                          slopeRightHeightMm: clampMm(Number(e.target.value), 250, 2400),
+                        }))
+                      }
+                      className="w-full px-2 py-1 font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

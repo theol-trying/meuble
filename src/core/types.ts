@@ -84,17 +84,24 @@ export interface ModuleExteriorStyle {
   handleStyle: HandleStyle;
 }
 
+export type PlumbingCutout = 'none' | 'rear_left' | 'rear_right' | 'rear_center';
+
 export interface ModuleInteriorConfig {
   shelvesCount: number;
   verticalDividers: number;
   innerDrawerTray: boolean;
   ledStrip: boolean;
   softClose: boolean;
+  wardrobeRod?: boolean;
+  trouserRack?: boolean;
+  plumbingCutout?: PlumbingCutout;
 }
 
 export type LayoutShape = 'linear' | 'l_shape' | 'u_shape';
 
 export type ModuleWing = 'main' | 'right' | 'left';
+
+export type ModuleLevel = 'base' | 'column' | 'upper_wall';
 
 export type FloorStyle = 'parquet_chene' | 'beton_cire' | 'carrelage';
 
@@ -102,6 +109,11 @@ export interface ModuleConfig {
   id: string;
   name: string;
   wing?: ModuleWing;
+  level?: ModuleLevel;
+  elevationMm?: number;
+  slopeEnabled?: boolean;
+  slopeLeftHeightMm?: number;
+  slopeRightHeightMm?: number;
   widthMm: number;
   heightMm: number;
   depthMm: number;
@@ -132,6 +144,9 @@ export interface FurnitureConfig {
   selectedHardwareSupplier: HardwareSupplierId;
   layoutShape?: LayoutShape;
   cornerFillerMm?: number;
+  mansardEnabled?: boolean;
+  mansardLeftHeightMm?: number;
+  mansardRightHeightMm?: number;
   modules: ModuleConfig[];
 }
 
@@ -203,6 +218,11 @@ export interface CutPiece {
   widthMm: number;
   thicknessMm: number;
   edgeBandingMeters: number;
+  edgeSides?: { top: boolean; bottom: boolean; left: boolean; right: boolean };
+  bevelAngleDeg?: number;
+  cutShape?: 'rect' | 'trapezoid' | 'mitre';
+  slopeLeftMm?: number;
+  slopeRightMm?: number;
   note: string;
 }
 
@@ -266,6 +286,10 @@ export interface HardwareBom {
   pushLatchesCount: number;
   legsOrPadsCount: number;
   ledKitsCount: number;
+  wardrobeRodsCount?: number;
+  trouserRacksCount?: number;
+  wallCleatRailsCount?: number;
+  antiTipBracketsCount?: number;
   tools: string[];
   items: HardwareBomItem[];
 }
@@ -310,6 +334,10 @@ export interface PlacedCutPiece {
   grainLocked: boolean;
   hasCollision: boolean;
   outOfBounds: boolean;
+  bevelAngleDeg?: number;
+  cutShape?: 'rect' | 'trapezoid' | 'mitre';
+  slopeLeftMm?: number;
+  slopeRightMm?: number;
 }
 
 export interface BoardLayout {
@@ -400,6 +428,29 @@ export interface RoomContextConfig {
   outlets: RoomOutlet[];
   radiators?: RoomRadiator[];
   switches?: RoomSwitch[];
+  photoDataUrl?: string;
+  photoWallWidthMm?: number;
+  photoOffsetXMm?: number;
+  photoOffsetYMm?: number;
+  photoOpacity?: number;
+}
+
+export interface DeliveryCheckpoint {
+  id: 'car_trunk' | 'standard_door' | 'stairwell';
+  label: string;
+  limitLabel: string;
+  status: 'ok' | 'warning' | 'critical';
+  message: string;
+}
+
+export interface DeliveryPassageReport {
+  maxBoardLengthMm: number;
+  maxBoardWidthMm: number;
+  maxPieceLengthMm: number;
+  maxPieceWidthMm: number;
+  maxModuleDimsMm: { width: number; height: number; depth: number };
+  overallStatus: 'ok' | 'warning' | 'critical';
+  checkpoints: DeliveryCheckpoint[];
 }
 
 export interface ConsumablesBom {

@@ -1,14 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Keyboard, Lock, Move, RotateCcw, RotateCw, Unlock } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Keyboard,
+  Lock,
+  Move,
+  RotateCcw,
+  RotateCw,
+  Truck,
+  Unlock,
+} from 'lucide-react';
 import {
   computeInteractiveNesting,
   generateNestingDxf,
+  generateNestingGcode,
   generateNestingSvg,
   getPlacedDimensions,
 } from '../core/nesting';
 import type {
   BoardLayout,
   CutPiece,
+  DeliveryPassageReport,
   FurnitureConfig,
   ManualPieceOverride,
   PlacedCutPiece,
@@ -20,6 +33,7 @@ interface InteractiveNestingBoardProps {
   cutList: CutPiece[];
   supplier: SupplierProfile;
   boardsOverride?: BoardLayout[];
+  deliveryReport?: DeliveryPassageReport;
   grainLockByZone: Record<'visible' | 'front' | 'hidden', boolean>;
   onToggleGrainLock: (zone: 'visible' | 'front' | 'hidden') => void;
   overrides: Record<string, ManualPieceOverride>;
@@ -32,6 +46,7 @@ export function InteractiveNestingBoard({
   cutList,
   supplier,
   boardsOverride,
+  deliveryReport,
   grainLockByZone,
   onToggleGrainLock,
   overrides,
@@ -160,6 +175,17 @@ export function InteractiveNestingBoard({
     const a = document.createElement('a');
     a.href = url;
     a.download = `calepinage-cnc-${config.totalWidthMm}mm.dxf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportGcode = () => {
+    const nc = generateNestingGcode(boards, config.sawKerfMm);
+    const blob = new Blob([nc], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `usinage-cnc-${config.totalWidthMm}mm.nc`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -337,10 +363,72 @@ export function InteractiveNestingBoard({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 dark:bg-amber-600 text-white hover:bg-zinc-800 dark:hover:bg-amber-500 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Exporter .DXF (CNC)</span>
+            <span>.DXF (Calques CNC)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportGcode}
+            data-testid="btn-export-gcode"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>.NC (G-Code 3 axes)</span>
           </button>
         </div>
       </div>
+
+      {/* DXF Machining Layers Legend */}
+      <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 bg-zinc-50/80 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5">
+        Calques DXF inclus : BOARD_OUTLINE · CUT_PIECES · DADO_BACK_3X8 (rainure fond) · POCKET_HINGE_35MM (cuvettes Ø35) · DRILL_SYS32_5MM (Système 32) · DRILL_DOWEL_8MM (tourillons)
+      </div>
+
+      {/* Delivery & Access Passage Check */}
+      {deliveryReport && (
+        <div
+          data-testid="delivery-passage-panel"
+          className="border border-zinc-200 dark:border-zinc-800 rounded-xl p-3.5 bg-zinc-50/70 dark:bg-zinc-900/60 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-bold text-zinc-900 dark:text-zinc-100">
+              <Truck className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
+              <span>Contrôle de passage livraison &amp; manutention</span>
+            </div>
+            <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+              Pièce max {deliveryReport.maxPieceLengthMm}×{deliveryReport.maxPieceWidthMm} mm · Caisson max{' '}
+              {deliveryReport.maxModuleDimsMm.width}×{deliveryReport.maxModuleDimsMm.height}×
+              {deliveryReport.maxModuleDimsMm.depth} mm
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {deliveryReport.checkpoints.map((cp) => (
+              <div
+                key={cp.id}
+                className={`rounded-lg border px-3 py-2 text-xs space-y-1 ${
+                  cp.status === 'ok'
+                    ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900 text-emerald-950 dark:text-emerald-200'
+                    : cp.status === 'warning'
+                      ? 'bg-amber-50 dark:bg-amber-950/25 border-amber-200 dark:border-amber-900 text-amber-950 dark:text-amber-200'
+                      : 'bg-red-50 dark:bg-red-950/25 border-red-200 dark:border-red-900 text-red-950 dark:text-red-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span className="inline-flex items-center gap-1.5">
+                    {cp.status === 'ok' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    {cp.label}
+                  </span>
+                  <span className="font-mono text-[10px] opacity-75">{cp.limitLabel}</span>
+                </div>
+                <p className="text-[11px] leading-snug opacity-90">{cp.message}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Grain Lock & Shortcuts Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 rounded-xl p-3">
@@ -540,15 +628,36 @@ export function InteractiveNestingBoard({
                         onPointerDown={(e) => startDrag(e, p, board.boardLengthMm, board.boardWidthMm)}
                         className={readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}
                       >
-                        <rect
-                          x={p.xMm}
-                          y={p.yMm}
-                          width={wMm}
-                          height={hMm}
-                          fill={fill}
-                          stroke={stroke}
-                          strokeWidth={isSel ? 7 : 3}
-                        />
+                        {p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated ? (
+                          <>
+                            <rect
+                              x={p.xMm}
+                              y={p.yMm}
+                              width={wMm}
+                              height={hMm}
+                              fill="none"
+                              stroke={stroke}
+                              strokeWidth={1.5}
+                              strokeDasharray="10 8"
+                            />
+                            <polygon
+                              points={`${p.xMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm - Math.min(hMm, p.slopeRightMm)} ${p.xMm},${p.yMm + hMm - Math.min(hMm, p.slopeLeftMm)}`}
+                              fill={fill}
+                              stroke={stroke}
+                              strokeWidth={isSel ? 7 : 3}
+                            />
+                          </>
+                        ) : (
+                          <rect
+                            x={p.xMm}
+                            y={p.yMm}
+                            width={wMm}
+                            height={hMm}
+                            fill={fill}
+                            stroke={stroke}
+                            strokeWidth={isSel ? 7 : 3}
+                          />
+                        )}
                         {wMm > 140 && hMm > 80 && (
                           <>
                             <text
@@ -563,6 +672,7 @@ export function InteractiveNestingBoard({
                             >
                               {p.uid}
                               {p.rotated ? ' ↻' : ''}
+                              {p.bevelAngleDeg ? ` · ${p.bevelAngleDeg}°` : ''}
                             </text>
                             <text
                               x={p.xMm + wMm / 2}

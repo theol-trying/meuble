@@ -138,13 +138,75 @@ export function createDefaultConfig(): FurnitureConfig {
 
 export function getEffectiveModuleDims(mod: ModuleConfig, config: FurnitureConfig) {
   const w = clampMm(mod.widthMm, mod.constraints.minWidthMm, mod.constraints.maxWidthMm);
-  const h = config.syncDimensions
+  const independentLevel = mod.level === 'column' || mod.level === 'upper_wall';
+  const h = config.syncDimensions && !independentLevel
     ? clampMm(config.defaultHeightMm, 300, 2400)
-    : clampMm(mod.heightMm, mod.constraints.minHeightMm, mod.constraints.maxHeightMm);
-  const d = config.syncDimensions
+    : clampMm(mod.heightMm, 250, 2400);
+  const d = config.syncDimensions && !independentLevel
     ? clampMm(config.defaultDepthMm, 200, 700)
     : clampMm(mod.depthMm, mod.constraints.minDepthMm, mod.constraints.maxDepthMm);
   return { widthMm: w, heightMm: h, depthMm: d };
+}
+
+export function getModuleSlopeHeights(mod: ModuleConfig, config: FurnitureConfig, effectiveHeightMm: number) {
+  const enabled = Boolean(mod.slopeEnabled);
+  const leftHeightMm = enabled ? clampMm(mod.slopeLeftHeightMm ?? effectiveHeightMm, 250, 2400) : effectiveHeightMm;
+  const rightHeightMm = enabled ? clampMm(mod.slopeRightHeightMm ?? effectiveHeightMm, 250, 2400) : effectiveHeightMm;
+  const diff = Math.abs(leftHeightMm - rightHeightMm);
+  const isSloped = enabled && diff >= 5;
+  const innerSpan = Math.max(100, mod.widthMm - 2 * config.visibleThicknessMm);
+  const bevelAngleDeg = isSloped
+    ? Math.round(Math.atan2(diff, innerSpan) * (180 / Math.PI) * 10) / 10
+    : 0;
+  return {
+    isSloped,
+    leftHeightMm,
+    rightHeightMm,
+    maxHeightMm: Math.max(leftHeightMm, rightHeightMm),
+    minHeightMm: Math.min(leftHeightMm, rightHeightMm),
+    bevelAngleDeg,
+  };
+}
+
+export function applyMansardToConfig(
+  config: FurnitureConfig,
+  enabled: boolean,
+  leftHeightMm: number,
+  rightHeightMm: number,
+): FurnitureConfig {
+  const startH = clampMm(leftHeightMm, 300, 2400);
+  const endH = clampMm(rightHeightMm, 300, 2400);
+  const mainGroundMods = config.modules.filter((m) => (m.wing ?? 'main') === 'main' && m.level !== 'upper_wall');
+  const totalW = mainGroundMods.reduce((acc, m) => acc + m.widthMm, 0) || 1;
+  let cursor = 0;
+
+  const modules = config.modules.map((m) => {
+    if ((m.wing ?? 'main') !== 'main' || m.level === 'upper_wall') {
+      return enabled ? m : { ...m, slopeEnabled: false };
+    }
+    if (!enabled) {
+      return { ...m, slopeEnabled: false, slopeLeftHeightMm: undefined, slopeRightHeightMm: undefined };
+    }
+    const f0 = cursor / totalW;
+    const f1 = (cursor + m.widthMm) / totalW;
+    cursor += m.widthMm;
+    const mLeft = Math.round(startH + (endH - startH) * f0);
+    const mRight = Math.round(startH + (endH - startH) * f1);
+    return {
+      ...m,
+      slopeEnabled: true,
+      slopeLeftHeightMm: mLeft,
+      slopeRightHeightMm: mRight,
+    };
+  });
+
+  return {
+    ...config,
+    mansardEnabled: enabled,
+    mansardLeftHeightMm: startH,
+    mansardRightHeightMm: endH,
+    modules,
+  };
 }
 
 export function distributeTotalWidthMm(modules: ModuleConfig[], targetTotalMm: number): ModuleConfig[] {
@@ -171,7 +233,9 @@ export function getMainLinearWidthMm(config: FurnitureConfig): number {
   const shape = config.layoutShape ?? 'linear';
   const mainMods =
     shape === 'linear' ? config.modules : config.modules.filter((m) => (m.wing ?? 'main') === 'main');
-  return mainMods.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+  const groundMods = mainMods.filter((m) => m.level !== 'upper_wall');
+  const target = groundMods.length > 0 ? groundMods : mainMods;
+  return target.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
 }
 
 export function validateConstraints(config: FurnitureConfig): ConstraintViolation[] {
@@ -285,6 +349,13 @@ export function computeStructuralChecks(config: FurnitureConfig): StructuralChec
       message = `Flèche ${estimatedSagMm.toFixed(2)} mm limite (cible ≤ ${maxAllowedSagMm.toFixed(2)} mm). Un renfort ou séparateur est conseillé.`;
     }
 
+    if (mod.level === 'upper_wall') {
+      const estWallKg = Math.round(mod.constraints.loadTargetKg + (dims.widthMm * dims.heightMm) / 38000);
+      message += ` · Fixation murale rail : ${estWallKg} kg (chevilles Ø8 obligatoires).`;
+    } else if (mod.level === 'column' || dims.heightMm >= 1400) {
+      message += ` · Colonne haute : 2 équerres anti-basculement incluses.`;
+    }
+
     return {
       moduleId: mod.id,
       moduleName: mod.name,
@@ -314,31 +385,75 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
   config.modules.forEach((mod, idx) => {
     const prefix = `M${idx + 1}`;
     const dims = getEffectiveModuleDims(mod, config);
+    const slope = getModuleSlopeHeights(mod, config, dims.heightMm);
+    const effectiveMaxH = slope.maxHeightMm;
     const innerW = Math.max(100, dims.widthMm - 2 * tVis);
-    const innerH = Math.max(100, dims.heightMm - 2 * tVis);
+    const innerH = Math.max(100, slope.minHeightMm - 2 * tVis);
     const frontD = mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche'
       ? dims.depthMm
       : Math.max(180, dims.depthMm - tFront - gap);
+    const plumbing = mod.interior.plumbingCutout && mod.interior.plumbingCutout !== 'none' ? mod.interior.plumbingCutout : null;
+    const plumbingLabel = plumbing ? ` · Encoche plomberie 140×140 mm (${plumbing})` : '';
 
-    // 1. Side cheeks (Joues)
-    pieces.push({
-      code: `${prefix}-J`,
-      moduleId: mod.id,
-      moduleName: mod.name,
-      partName: 'Joues verticales latérales',
-      zone: 'visible',
-      materialId: config.visibleMaterialId,
-      materialName: visName,
-      qty: 2,
-      lengthMm: dims.heightMm,
-      widthMm: frontD,
-      thicknessMm: tVis,
-      edgeBandingMeters: edgeMult * 2 * ((dims.heightMm + frontD) / 1000),
-      note: 'Arêtes poncées',
-    });
+    // 1. Side cheeks (Joues) — split left/right when mansard slope differs
+    if (slope.isSloped) {
+      pieces.push({
+        code: `${prefix}-JG`,
+        moduleId: mod.id,
+        moduleName: mod.name,
+        partName: 'Joue gauche sous-pente',
+        zone: 'visible',
+        materialId: config.visibleMaterialId,
+        materialName: visName,
+        qty: 1,
+        lengthMm: slope.leftHeightMm,
+        widthMm: frontD,
+        thicknessMm: tVis,
+        edgeBandingMeters: edgeMult * ((slope.leftHeightMm + frontD) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: false, left: edgeMult > 0, right: false },
+        bevelAngleDeg: slope.bevelAngleDeg,
+        cutShape: 'mitre',
+        note: `Coupe haute biaise ${slope.bevelAngleDeg}°`,
+      });
+      pieces.push({
+        code: `${prefix}-JD`,
+        moduleId: mod.id,
+        moduleName: mod.name,
+        partName: 'Joue droite sous-pente',
+        zone: 'visible',
+        materialId: config.visibleMaterialId,
+        materialName: visName,
+        qty: 1,
+        lengthMm: slope.rightHeightMm,
+        widthMm: frontD,
+        thicknessMm: tVis,
+        edgeBandingMeters: edgeMult * ((slope.rightHeightMm + frontD) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: false, left: edgeMult > 0, right: false },
+        bevelAngleDeg: slope.bevelAngleDeg,
+        cutShape: 'mitre',
+        note: `Coupe haute biaise ${slope.bevelAngleDeg}°`,
+      });
+    } else {
+      pieces.push({
+        code: `${prefix}-J`,
+        moduleId: mod.id,
+        moduleName: mod.name,
+        partName: 'Joues verticales latérales',
+        zone: 'visible',
+        materialId: config.visibleMaterialId,
+        materialName: visName,
+        qty: 2,
+        lengthMm: dims.heightMm,
+        widthMm: frontD,
+        thicknessMm: tVis,
+        edgeBandingMeters: edgeMult * 2 * ((dims.heightMm + frontD) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: false, left: edgeMult > 0, right: false },
+        note: 'Arêtes poncées',
+      });
+    }
 
     // 2. Top panel or lift-up lid + front chest panel
-    if (mod.exterior.frontType === 'coffre') {
+    if (mod.exterior.frontType === 'coffre' && !slope.isSloped) {
       pieces.push({
         code: `${prefix}-C`,
         moduleId: mod.id,
@@ -352,6 +467,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         widthMm: dims.depthMm,
         thicknessMm: tFront,
         edgeBandingMeters: edgeMult * (2 * (dims.widthMm + dims.depthMm) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         note: 'Recouvrement complet sur joues',
       });
       pieces.push({
@@ -367,23 +483,32 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         widthMm: Math.max(100, dims.heightMm - tFront - gap),
         thicknessMm: tFront,
         edgeBandingMeters: edgeMult * (2 * (innerW + dims.heightMm) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         note: 'Fermeture avant du coffre',
       });
     } else {
+      const topHypotenuse = slope.isSloped
+        ? Math.round(Math.hypot(innerW, Math.abs(slope.leftHeightMm - slope.rightHeightMm)))
+        : innerW;
       pieces.push({
         code: `${prefix}-H`,
         moduleId: mod.id,
         moduleName: mod.name,
-        partName: 'Plateau supérieur',
+        partName: slope.isSloped ? 'Plateau rampant sous-pente' : 'Plateau supérieur',
         zone: 'visible',
         materialId: config.visibleMaterialId,
         materialName: visName,
         qty: 1,
-        lengthMm: innerW,
+        lengthMm: topHypotenuse,
         widthMm: frontD,
         thicknessMm: tVis,
-        edgeBandingMeters: edgeMult * (innerW / 1000),
-        note: 'Entre 2 joues',
+        edgeBandingMeters: edgeMult * (topHypotenuse / 1000),
+        edgeSides: { top: false, bottom: edgeMult > 0, left: false, right: false },
+        bevelAngleDeg: slope.bevelAngleDeg || undefined,
+        cutShape: slope.isSloped ? 'mitre' : 'rect',
+        note: slope.isSloped
+          ? `Coupe d'onglet ${slope.bevelAngleDeg}° (sous-pente)`
+          : 'Entre 2 joues',
       });
     }
 
@@ -401,7 +526,8 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
       widthMm: frontD,
       thicknessMm: tHid,
       edgeBandingMeters: edgeMult * (innerW / 1000),
-      note: 'Zone économique cachée',
+      edgeSides: { top: false, bottom: edgeMult > 0, left: false, right: false },
+      note: `Zone économique cachée${plumbingLabel}`,
     });
 
     // 4. Rear structural cleat
@@ -433,10 +559,14 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialName: hidName,
         qty: 1,
         lengthMm: innerW + 10,
-        widthMm: dims.heightMm - 10,
+        widthMm: effectiveMaxH - 10,
         thicknessMm: config.backPanelType === 'hdf_3mm' ? 3 : tHid,
         edgeBandingMeters: 0,
-        note: mod.constraints.cableAccess ? 'Avec perçage passe-câble Ø60 mm' : 'Cloué / rainuré',
+        bevelAngleDeg: slope.bevelAngleDeg || undefined,
+        cutShape: slope.isSloped ? 'trapezoid' : 'rect',
+        slopeLeftMm: slope.isSloped ? slope.leftHeightMm - 10 : undefined,
+        slopeRightMm: slope.isSloped ? slope.rightHeightMm - 10 : undefined,
+        note: `${slope.isSloped ? `Découpe trapèze ${slope.leftHeightMm}→${slope.rightHeightMm} mm (${slope.bevelAngleDeg}°) · ` : ''}${mod.constraints.cableAccess ? 'Avec perçage passe-câble Ø60 mm' : 'Cloué / rainuré'}${plumbingLabel}`,
       });
     }
 
@@ -452,10 +582,15 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialName: frontName,
         qty: 1,
         lengthMm: Math.max(120, dims.widthMm - 2 * gap),
-        widthMm: Math.max(120, dims.heightMm - 2 * gap),
+        widthMm: Math.max(120, effectiveMaxH - 2 * gap),
         thicknessMm: tFront,
-        edgeBandingMeters: edgeMult * (2 * (dims.widthMm + dims.heightMm) / 1000),
-        note: `Style ${mod.exterior.doorStyle} · jeu ${gap} mm`,
+        edgeBandingMeters: edgeMult * (2 * (dims.widthMm + effectiveMaxH) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
+        bevelAngleDeg: slope.bevelAngleDeg || undefined,
+        cutShape: slope.isSloped ? 'trapezoid' : 'rect',
+        slopeLeftMm: slope.isSloped ? Math.max(120, slope.leftHeightMm - 2 * gap) : undefined,
+        slopeRightMm: slope.isSloped ? Math.max(120, slope.rightHeightMm - 2 * gap) : undefined,
+        note: `${slope.isSloped ? `Façade trapèze ${slope.bevelAngleDeg}° · ` : ''}Style ${mod.exterior.doorStyle} · jeu ${gap} mm`,
       });
     } else if (mod.exterior.frontType === 'double_porte') {
       const leafW = Math.max(120, Math.floor((dims.widthMm - 3 * gap) / 2));
@@ -469,10 +604,13 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialName: frontName,
         qty: 2,
         lengthMm: leafW,
-        widthMm: Math.max(120, dims.heightMm - 2 * gap),
+        widthMm: Math.max(120, effectiveMaxH - 2 * gap),
         thicknessMm: tFront,
-        edgeBandingMeters: edgeMult * 4 * ((leafW + dims.heightMm) / 1000),
-        note: `Style ${mod.exterior.doorStyle} · jeu central ${gap} mm`,
+        edgeBandingMeters: edgeMult * 4 * ((leafW + effectiveMaxH) / 1000),
+        edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
+        bevelAngleDeg: slope.bevelAngleDeg || undefined,
+        cutShape: slope.isSloped ? 'trapezoid' : 'rect',
+        note: `${slope.isSloped ? `Coupe biaise ${slope.bevelAngleDeg}° · ` : ''}Style ${mod.exterior.doorStyle} · jeu central ${gap} mm`,
       });
     } else if (mod.exterior.frontType === 'tiroirs_2' || mod.exterior.frontType === 'tiroirs_3') {
       const count = mod.exterior.frontType === 'tiroirs_3' ? 3 : 2;
@@ -881,6 +1019,21 @@ export function calculateProjectCost(
     if (mod.interior.ledStrip) {
       hardwareEur += activeHwTariff.ledKitEur;
     }
+    if (mod.interior.wardrobeRod) {
+      hardwareEur += 18.5;
+      hardwareMassKg += 0.9;
+    }
+    if (mod.interior.trouserRack) {
+      hardwareEur += 48.0;
+      hardwareMassKg += 2.4;
+    }
+    if (mod.level === 'upper_wall') {
+      hardwareEur += 16.5;
+      hardwareMassKg += 1.1;
+    } else if (mod.level === 'column' || mod.heightMm >= 1400) {
+      hardwareEur += 6.5;
+      hardwareMassKg += 0.3;
+    }
     if (mod.exterior.doorStyle === 'verriere') {
       hardwareEur += 28; // Tempered glass insert allowance
       hardwareMassKg += 3.5;
@@ -1048,6 +1201,10 @@ export function computeHardwareBom(
   let handlesCount = 0;
   let pushLatchesCount = 0;
   let ledKitsCount = 0;
+  let wardrobeRodsCount = 0;
+  let trouserRacksCount = 0;
+  let wallCleatRailsCount = 0;
+  let antiTipBracketsCount = 0;
 
   for (const mod of config.modules) {
     const dims = getEffectiveModuleDims(mod, config);
@@ -1092,6 +1249,17 @@ export function computeHardwareBom(
     if (mod.interior.ledStrip) {
       ledKitsCount += 1;
     }
+    if (mod.interior.wardrobeRod) {
+      wardrobeRodsCount += 1;
+    }
+    if (mod.interior.trouserRack) {
+      trouserRacksCount += 1;
+    }
+    if (mod.level === 'upper_wall') {
+      wallCleatRailsCount += 1;
+    } else if (mod.level === 'column' || dims.heightMm >= 1400) {
+      antiTipBracketsCount += 2;
+    }
   }
 
   const backNailsOrScrewsQty = config.backPanelType === 'none' ? 0 : config.modules.length * 16;
@@ -1114,6 +1282,12 @@ export function computeHardwareBom(
   }
   if (config.modules.some((m) => m.constraints.cableAccess)) {
     tools.push('Scie cloche Ø 60 mm (passe-câbles arrière)');
+  }
+  if (config.modules.some((m) => m.interior.plumbingCutout && m.interior.plumbingCutout !== 'none')) {
+    tools.push('Scie sauteuse (découpe gaine plomberie arrière)');
+  }
+  if (wallCleatRailsCount > 0 || antiTipBracketsCount > 0) {
+    tools.push('Perforateur + foret béton/placo Ø 8 mm (fixation murale & anti-basculement)');
   }
   if (MATERIALS_CATALOG[config.visibleMaterialId].category === 'bois_massif') {
     tools.push('Cale à poncer + abrasifs grains 120 et 180 + pinceau finition');
@@ -1151,6 +1325,18 @@ export function computeHardwareBom(
   if (pushLatchesCount > 0) {
     items.push({ id: 'push', label: 'Loqueteaux Push-to-open', spec: 'Aimanté à ressort', qty: pushLatchesCount, unit: 'pcs' });
   }
+  if (wardrobeRodsCount > 0) {
+    items.push({ id: 'wardrobe_rod', label: 'Tringle penderie ovale chromée', spec: 'Tube 30×15 mm + 2 flasques vis', qty: wardrobeRodsCount, unit: 'kits' });
+  }
+  if (trouserRacksCount > 0) {
+    items.push({ id: 'trouser_rack', label: 'Porte-pantalons coulissant', spec: 'Sortie totale sur billes (7–9 barres)', qty: trouserRacksCount, unit: 'pcs' });
+  }
+  if (wallCleatRailsCount > 0) {
+    items.push({ id: 'wall_cleat', label: 'Rails de suspension murale alu', spec: 'Charge 90 kg/rail + 4 chevilles Ø8', qty: wallCleatRailsCount, unit: 'kits' });
+  }
+  if (antiTipBracketsCount > 0) {
+    items.push({ id: 'anti_tip', label: 'Équerres anti-basculement murales', spec: 'Acier zingué + chevilles Fischer Ø8', qty: antiTipBracketsCount, unit: 'pcs' });
+  }
   items.push({
     id: 'base',
     label:
@@ -1183,7 +1369,124 @@ export function computeHardwareBom(
     pushLatchesCount,
     legsOrPadsCount,
     ledKitsCount,
+    wardrobeRodsCount,
+    trouserRacksCount,
+    wallCleatRailsCount,
+    antiTipBracketsCount,
     tools,
     items,
+  };
+}
+
+export function computeDeliveryPassageCheck(
+  config: FurnitureConfig,
+  cutList: CutPiece[],
+  cost: CostBreakdown,
+): import('./types.ts').DeliveryPassageReport {
+  const maxBoardLengthMm = cost.packedBoards.length > 0 ? Math.max(...cost.packedBoards.map((b) => b.boardLengthMm)) : 2500;
+  const maxBoardWidthMm = cost.packedBoards.length > 0 ? Math.max(...cost.packedBoards.map((b) => b.boardWidthMm)) : 600;
+  const maxPieceLengthMm = cutList.length > 0 ? Math.max(...cutList.map((p) => Math.max(p.lengthMm, p.widthMm))) : 0;
+  const maxPieceWidthMm = cutList.length > 0 ? Math.max(...cutList.map((p) => Math.min(p.lengthMm, p.widthMm))) : 0;
+
+  let maxModW = 0;
+  let maxModH = 0;
+  let maxModD = 0;
+  for (const mod of config.modules) {
+    const d = getEffectiveModuleDims(mod, config);
+    maxModW = Math.max(maxModW, d.widthMm);
+    maxModH = Math.max(maxModH, d.heightMm);
+    maxModD = Math.max(maxModD, d.depthMm);
+  }
+
+  const checkpoints: import('./types.ts').DeliveryCheckpoint[] = [];
+
+  // 1. Car trunk (1800 x 950 mm flat max)
+  if (maxPieceLengthMm > 1800 || maxPieceWidthMm > 950) {
+    checkpoints.push({
+      id: 'car_trunk',
+      label: 'Coffre de voiture / Break',
+      limitLabel: 'Max 1800 × 950 mm',
+      status: 'critical',
+      message: `Plus grande pièce (${maxPieceLengthMm} × ${maxPieceWidthMm} mm) trop encombrante pour un coffre : utilitaire ou livraison conseillée.`,
+    });
+  } else if (maxBoardLengthMm > 1800) {
+    checkpoints.push({
+      id: 'car_trunk',
+      label: 'Coffre de voiture / Break',
+      limitLabel: 'Max 1800 × 950 mm',
+      status: 'warning',
+      message: `Panneaux bruts (${maxBoardLengthMm} mm) trop longs, mais les pièces découpées (≤ ${maxPieceLengthMm} mm) rentrent en coffre si découpe en GSB.`,
+    });
+  } else {
+    checkpoints.push({
+      id: 'car_trunk',
+      label: 'Coffre de voiture / Break',
+      limitLabel: 'Max 1800 × 950 mm',
+      status: 'ok',
+      message: `Toutes les pièces (max ${maxPieceLengthMm} × ${maxPieceWidthMm} mm) tiennent à plat dans un break.`,
+    });
+  }
+
+  // 2. Standard door & landing (830 x 2040 mm)
+  const doorClear = Math.min(maxModW, maxModD) <= 780 && Math.max(maxModW, maxModH) <= 2020;
+  if (maxPieceLengthMm > 2200 || maxPieceWidthMm > 820) {
+    checkpoints.push({
+      id: 'standard_door',
+      label: 'Porte d’entrée & palier',
+      limitLabel: 'Huisserie 2040 × 830 mm',
+      status: 'warning',
+      message: `Pièce (${maxPieceLengthMm} × ${maxPieceWidthMm} mm) proche de la limite de porte standard (830 mm). Vérifiez le rayon de braquage du couloir.`,
+    });
+  } else if (!doorClear) {
+    checkpoints.push({
+      id: 'standard_door',
+      label: 'Porte d’entrée & palier',
+      limitLabel: 'Huisserie 2040 × 830 mm',
+      status: 'warning',
+      message: `Caisson pré-assemblé (${maxModW}×${maxModH}×${maxModD} mm) difficile à passer monté : transportez en kit à plat et assemblez dans la pièce.`,
+    });
+  } else {
+    checkpoints.push({
+      id: 'standard_door',
+      label: 'Porte d’entrée & palier',
+      limitLabel: 'Huisserie 2040 × 830 mm',
+      status: 'ok',
+      message: `Passage porte standard dégagé (pièces à plat ≤ ${maxPieceLengthMm} × ${maxPieceWidthMm} mm).`,
+    });
+  }
+
+  // 3. Stairwell & elevator (2100 x 900 mm diagonal envelope)
+  if (maxPieceLengthMm > 2100 || (maxPieceLengthMm > 1900 && maxPieceWidthMm > 750)) {
+    checkpoints.push({
+      id: 'stairwell',
+      label: 'Cage d’escalier / Ascenseur',
+      limitLabel: 'Diagonale 2100 × 900 mm',
+      status: 'warning',
+      message: `Grande longueur (${maxPieceLengthMm} mm) : risque de blocage en demi-tour d'escalier étroit ou cabine d'ascenseur standard.`,
+    });
+  } else {
+    checkpoints.push({
+      id: 'stairwell',
+      label: 'Cage d’escalier / Ascenseur',
+      limitLabel: 'Diagonale 2100 × 900 mm',
+      status: 'ok',
+      message: `Manutention escalier et ascenseur fluide (max ${maxPieceLengthMm} mm).`,
+    });
+  }
+
+  const overallStatus = checkpoints.some((c) => c.status === 'critical')
+    ? 'critical'
+    : checkpoints.some((c) => c.status === 'warning')
+      ? 'warning'
+      : 'ok';
+
+  return {
+    maxBoardLengthMm,
+    maxBoardWidthMm,
+    maxPieceLengthMm,
+    maxPieceWidthMm,
+    maxModuleDimsMm: { width: maxModW, height: maxModH, depth: maxModD },
+    overallStatus,
+    checkpoints,
   };
 }

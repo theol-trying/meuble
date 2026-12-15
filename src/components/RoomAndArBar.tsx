@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Download, Home, Plus, Smartphone, Trash2 } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Download, Home, Plus, Smartphone, Trash2, X } from 'lucide-react';
 import { clampMm } from '../core/engine';
 import type { RoomCollisionWarning, RoomContextConfig } from '../core/types';
 
@@ -450,6 +450,134 @@ export function RoomAndArBar({
                 <Plus className="w-3 h-3" />
                 <span>Ajouter prise</span>
               </button>
+            )}
+          </div>
+
+          {/* Room Photo Backdrop & Calibration */}
+          <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-zinc-800 dark:text-zinc-200">
+                <Camera className="w-3.5 h-3.5 text-zinc-600" />
+                <span>Calage sur photo de la pièce du client</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {!readOnly && (
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-[11px] font-medium hover:bg-zinc-100 cursor-pointer">
+                    <Camera className="w-3 h-3" />
+                    <span>{roomContext.photoDataUrl ? 'Changer la photo' : 'Importer photo mur (.jpg/.png)'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      data-testid="input-room-photo"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            const dataUrl = reader.result;
+                            onChangeRoomContext((p) => ({
+                              ...p,
+                              photoDataUrl: dataUrl,
+                              photoWallWidthMm: p.photoWallWidthMm ?? p.wallWidthMm,
+                              photoOffsetXMm: p.photoOffsetXMm ?? 0,
+                              photoOffsetYMm: p.photoOffsetYMm ?? 0,
+                              photoOpacity: p.photoOpacity ?? 0.94,
+                            }));
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                )}
+                {roomContext.photoDataUrl && !readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeRoomContext((p) => ({ ...p, photoDataUrl: undefined }))}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-red-700 border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Retirer</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {roomContext.photoDataUrl && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5">
+                <label className="block">
+                  <span className="block text-[10px] text-zinc-500 mb-0.5">Échelle largeur photo (mm)</span>
+                  <input
+                    type="number"
+                    disabled={readOnly}
+                    min={1200}
+                    max={7000}
+                    step={50}
+                    value={roomContext.photoWallWidthMm ?? roomContext.wallWidthMm}
+                    onChange={(e) =>
+                      onChangeRoomContext((p) => ({
+                        ...p,
+                        photoWallWidthMm: clampMm(Number(e.target.value), 1200, 7000),
+                      }))
+                    }
+                    className="w-full px-2 py-1 font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] text-zinc-500 mb-0.5">Décalage X photo (mm)</span>
+                  <input
+                    type="number"
+                    disabled={readOnly}
+                    step={25}
+                    value={roomContext.photoOffsetXMm ?? 0}
+                    onChange={(e) =>
+                      onChangeRoomContext((p) => ({
+                        ...p,
+                        photoOffsetXMm: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="w-full px-2 py-1 font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] text-zinc-500 mb-0.5">Décalage Y photo (mm)</span>
+                  <input
+                    type="number"
+                    disabled={readOnly}
+                    step={25}
+                    value={roomContext.photoOffsetYMm ?? 0}
+                    onChange={(e) =>
+                      onChangeRoomContext((p) => ({
+                        ...p,
+                        photoOffsetYMm: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="w-full px-2 py-1 font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-[10px] text-zinc-500 mb-0.5">
+                    Opacité ({Math.round((roomContext.photoOpacity ?? 0.94) * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    disabled={readOnly}
+                    min={0.25}
+                    max={1}
+                    step={0.05}
+                    value={roomContext.photoOpacity ?? 0.94}
+                    onChange={(e) =>
+                      onChangeRoomContext((p) => ({
+                        ...p,
+                        photoOpacity: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full studio-slider mt-1.5"
+                  />
+                </label>
+              </div>
             )}
           </div>
 

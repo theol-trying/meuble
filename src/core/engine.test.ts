@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyMansardToConfig,
   buildCutList,
   calculateProjectCost,
   computeConsumablesBom,
+  computeDeliveryPassageCheck,
   computeHardwareBom,
   computeStructuralChecks,
   createDefaultConfig,
   distributeTotalWidthMm,
+  getEffectiveModuleDims,
   getMainLinearWidthMm,
   validateConstraints,
 } from './engine.ts';
@@ -23,8 +26,19 @@ import {
   generateAllDrillingTemplatePages,
 } from './drilling.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
-import { computeInteractiveNesting, generateNestingDxf, generateNestingSvg } from './nesting.ts';
+import {
+  computeInteractiveNesting,
+  generateNestingDxf,
+  generateNestingGcode,
+  generateNestingSvg,
+} from './nesting.ts';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './roomCollision.ts';
+import {
+  buildWorkshopLabels,
+  encodeQrMatrix,
+  generateWorkshopLabelsHtml,
+} from './workshopLabels.ts';
+import { buildCompleteProjectZip, createZipArchive } from './zipExport.ts';
 
 test('default config sums to 2600 mm and has zero constraint violations', () => {
   const cfg = createDefaultConfig();
@@ -290,6 +304,140 @@ test('room collision engine detects radiator interference and light switch overl
   assert.ok(warnings.some((w) => w.id.startsWith('rad-')));
   assert.ok(warnings.some((w) => w.id.startsWith('switch-')));
 });
+
+test('applyMansardToConfig splits cheeks JG/JD, adds bevel angle to top, and marks trapezoid back in cutlist & SVG', () => {
+  const cfg = applyMansardToConfig(createDefaultConfig(), true, 1800, 900);
+  assert.equal(cfg.mansardEnabled, true);
+  assert.ok(cfg.modules.every((m) => m.slopeEnabled === true));
+
+  const cuts = buildCutList(cfg);
+  const leftCheek = cuts.find((c) => c.code === 'M1-JG');
+  const rightCheek = cuts.find((c) => c.code === 'M1-JD');
+  const topPanel = cuts.find((c) => c.code === 'M1-H');
+  const backPanel = cuts.find((c) => c.code === 'M1-D');
+
+  assert.ok(leftCheek && rightCheek && topPanel && backPanel);
+  assert.ok(leftCheek.lengthMm > rightCheek.lengthMm);
+  assert.ok((topPanel.bevelAngleDeg ?? 0) > 0);
+  assert.equal(backPanel.cutShape, 'trapezoid');
+
+  const boards = computeInteractiveNesting(cfg, cuts);
+  const svg = generateNestingSvg(boards, cfg.sawKerfMm);
+  assert.ok(svg.includes('<polygon'));
+});
+
+test('multi-level upper_wall and column modules bypass syncDimensions, exclude upper_wall from linear width, and add wall rails/anti-tip BOM', () => {
+  const cfg = createDefaultConfig();
+  cfg.modules[0].level = 'column';
+  cfg.modules[0].heightMm = 2100;
+  cfg.modules[2].level = 'upper_wall';
+  cfg.modules[2].heightMm = 420;
+  cfg.modules[2].depthMm = 320;
+  cfg.modules[2].elevationMm = 1480;
+
+  assert.equal(getEffectiveModuleDims(cfg.modules[0], cfg).heightMm, 2100);
+  assert.equal(getEffectiveModuleDims(cfg.modules[2], cfg).depthMm, 320);
+  // upper_wall does not add to floor linear span
+  assert.equal(getMainLinearWidthMm(cfg), cfg.modules[0].widthMm + cfg.modules[1].widthMm);
+
+  const cutList = buildCutList(cfg);
+  const cost = calculateProjectCost(cfg, cutList);
+  const bom = computeHardwareBom(cfg, cutList, cost);
+  assert.equal(bom.wallCleatRailsCount, 1);
+  assert.ok((bom.antiTipBracketsCount ?? 0) >= 2);
+});
+
+test('specialized dressing and laundry options add wardrobe rod, trouser rack, and plumbing chase notes', () => {
+  const cfg = createDefaultConfig();
+  cfg.modules[1].interior.wardrobeRod = true;
+  cfg.modules[1].interior.trouserRack = true;
+  cfg.modules[1].interior.plumbingCutout = 'rear_right';
+
+  const cutList = buildCutList(cfg);
+  const backMod2 = cutList.find((c) => c.code === 'M2-D');
+  assert.ok(backMod2 && backMod2.note.includes('plomberie'));
+
+  const cost = calculateProjectCost(cfg, cutList);
+  const bom = computeHardwareBom(cfg, cutList, cost);
+  assert.equal(bom.wardrobeRodsCount, 1);
+  assert.equal(bom.trouserRacksCount, 1);
+});
+
+test('generateNestingDxf emits 7 machining layers and generateNestingGcode builds valid GRBL .nc toolpaths', () => {
+  const cfg = createDefaultConfig();
+  const cutList = buildCutList(cfg);
+  const boards = computeInteractiveNesting(cfg, cutList);
+
+  const dxf = generateNestingDxf(boards);
+  assert.ok(dxf.includes('DADO_BACK_3X8'));
+  assert.ok(dxf.includes('POCKET_HINGE_35MM'));
+  assert.ok(dxf.includes('DRILL_SYS32_5MM'));
+  assert.ok(dxf.includes('DRILL_DOWEL_8MM'));
+
+  const nc = generateNestingGcode(boards, cfg.sawKerfMm);
+  assert.ok(nc.includes('G21') && nc.includes('G90') && nc.includes('M30'));
+});
+
+test('computeDeliveryPassageCheck reports 3 checkpoints and flags oversized panels', () => {
+  const cfg = createDefaultConfig();
+  cfg.modules[0].widthMm = 1950;
+  cfg.modules[0].constraints.maxWidthMm = 2000;
+  const cutList = buildCutList(cfg);
+  const cost = calculateProjectCost(cfg, cutList);
+  const report = computeDeliveryPassageCheck(cfg, cutList, cost);
+
+  assert.equal(report.checkpoints.length, 3);
+  const trunk = report.checkpoints.find((c) => c.id === 'car_trunk');
+  assert.ok(trunk && trunk.status === 'critical');
+});
+
+test('workshop QR labels encode valid ISO-18004 matrix and printable HTML sheet', () => {
+  const cfg = createDefaultConfig();
+  const cutList = buildCutList(cfg);
+  const boards = computeInteractiveNesting(cfg, cutList);
+  const labels = buildWorkshopLabels(cfg, cutList, boards, 'https://example.com/');
+
+  assert.ok(labels.length >= 15);
+  assert.ok(labels[0].qrPayload.includes('step='));
+
+  const mat = encodeQrMatrix(labels[0].qrPayload);
+  assert.ok(mat.length >= 25 && mat.length === mat[0].length);
+  // Top-left finder corner must be dark
+  assert.equal(mat[0][0], true);
+  assert.equal(mat[0][6], true);
+
+  const html = generateWorkshopLabelsHtml(cfg, labels);
+  assert.ok(html.includes('<svg') && html.includes(labels[0].uid));
+});
+
+test('buildCompleteProjectZip emits valid PKZIP archive containing notice, DXF, G-Code, labels, and GSB files', () => {
+  const cfg = createDefaultConfig();
+  const cutList = buildCutList(cfg);
+  const boards = computeInteractiveNesting(cfg, cutList);
+  const cost = calculateProjectCost(cfg, cutList, SUPPLIERS_CATALOG.leroy_merlin, undefined, boards);
+
+  const single = createZipArchive([{ path: 'hello.txt', content: 'Atelier Modul3D' }]);
+  assert.equal(single[0], 0x50);
+  assert.equal(single[1], 0x4b);
+
+  const zipBytes = buildCompleteProjectZip({
+    config: cfg,
+    cutList,
+    cost,
+    nestingBoards: boards,
+    supplierName: 'Leroy Merlin',
+    shareBaseUrl: 'https://example.com/',
+  });
+  assert.equal(zipBytes[0], 0x50);
+  assert.equal(zipBytes[1], 0x4b);
+  assert.ok(zipBytes.length > 20000);
+  const decodedText = new TextDecoder().decode(zipBytes);
+  assert.ok(decodedText.includes('01-Notice-Montage-Quincaillerie.html'));
+  assert.ok(decodedText.includes('04-Calepinage-CNC-Calques.dxf'));
+  assert.ok(decodedText.includes('05-Usinage-CNC-3Axes.nc'));
+  assert.ok(decodedText.includes('06-Etiquettes-Atelier-QR.html'));
+});
+
 
 
 

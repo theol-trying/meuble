@@ -25,10 +25,18 @@ const DB_PATH = path.join(DATA_DIR, 'atelier-db.json');
 let memoryStore: StoreSchema | null = null;
 let pgPool: pg.Pool | null = null;
 let pgInitialized = false;
+let pgUnavailable = false;
 let pgInitPromise: Promise<void> | null = null;
 
 function hasPostgresUrl(): boolean {
-  return Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim().length > 0);
+  if (pgUnavailable) return false;
+  const raw = process.env.DATABASE_URL?.trim();
+  if (!raw) return false;
+  // Reject obvious placeholder hostnames
+  if (raw.includes('://user:pass@') || raw.includes('@host:') || raw.includes('@base/') || raw.includes('@base:')) {
+    return false;
+  }
+  return true;
 }
 
 export function getStorageMode(): 'postgres' | 'json' {
@@ -47,16 +55,22 @@ function getPool(): pg.Pool {
       ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
       max: 6,
       idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 3000,
     });
   }
   return pgPool;
 }
 
-async function ensurePgTables(): Promise<void> {
-  if (pgInitialized) return;
+async function ensurePgTables(): Promise<boolean> {
+  if (!hasPostgresUrl()) return false;
+  if (pgInitialized) return true;
   if (pgInitPromise) {
-    await pgInitPromise;
-    return;
+    try {
+      await pgInitPromise;
+      return pgInitialized;
+    } catch {
+      return false;
+    }
   }
 
   pgInitPromise = (async () => {
@@ -125,9 +139,11 @@ async function ensurePgTables(): Promise<void> {
 
   try {
     await pgInitPromise;
-  } catch (err) {
+    return true;
+  } catch {
     pgInitPromise = null;
-    throw err;
+    pgUnavailable = true;
+    return false;
   }
 }
 
@@ -174,8 +190,7 @@ function persistJsonStore(store: StoreSchema): void {
 }
 
 export async function listProfiles(): Promise<AtelierUserProfile[]> {
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     const res = await getPool().query(
       'SELECT id, display_name, email, role_label FROM atelier_profiles ORDER BY updated_at ASC',
     );
@@ -190,8 +205,7 @@ export async function listProfiles(): Promise<AtelierUserProfile[]> {
 }
 
 export async function upsertProfile(profile: AtelierUserProfile): Promise<AtelierUserProfile> {
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     await getPool().query(
       `INSERT INTO atelier_profiles (id, display_name, email, role_label, updated_at)
        VALUES ($1, $2, $3, $4, NOW())
@@ -216,8 +230,7 @@ export async function upsertProfile(profile: AtelierUserProfile): Promise<Atelie
 }
 
 export async function listProjects(ownerId?: string): Promise<SavedProject[]> {
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     const query = ownerId
       ? 'SELECT * FROM atelier_projects WHERE owner_id = $1 OR owner_id = $2 ORDER BY updated_at DESC'
       : 'SELECT * FROM atelier_projects ORDER BY updated_at DESC';
@@ -247,8 +260,7 @@ export async function upsertProject(project: SavedProject): Promise<SavedProject
     updatedAtIso: new Date().toISOString(),
   };
 
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     await getPool().query(
       `INSERT INTO atelier_projects (id, owner_id, category, name, description, variant_label, updated_at, config, room_context)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
@@ -288,8 +300,7 @@ export async function upsertProject(project: SavedProject): Promise<SavedProject
 }
 
 export async function deleteProjectById(id: string): Promise<boolean> {
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     const res = await getPool().query('DELETE FROM atelier_projects WHERE id = $1', [id]);
     return (res.rowCount ?? 0) > 0;
   }
@@ -315,8 +326,7 @@ export async function createShareSnapshot(
     readOnly: true,
   };
 
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     await getPool().query(
       `INSERT INTO atelier_shares (share_id, title, author_name, created_at, config, room_context)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`,
@@ -339,8 +349,7 @@ export async function createShareSnapshot(
 }
 
 export async function getShareSnapshot(shareId: string): Promise<SharedProjectSnapshot | null> {
-  if (hasPostgresUrl()) {
-    await ensurePgTables();
+  if (await ensurePgTables()) {
     const res = await getPool().query('SELECT * FROM atelier_shares WHERE share_id = $1', [shareId]);
     const row = res.rows[0];
     if (!row) return null;

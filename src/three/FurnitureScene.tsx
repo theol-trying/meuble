@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Fullscreen, Home, Layers, Maximize2, Minimize2, Play, RotateCcw, Smartphone, Square, Sun } from 'lucide-react';
-import { getEffectiveModuleDims } from '../core/engine';
+import { getEffectiveModuleDims, getModuleSlopeHeights } from '../core/engine';
 import type { FloorStyle, FurnitureConfig, MaterialId, ModuleConfig, RoomContextConfig } from '../core/types';
 import { generateGlbBlob, generateUsdzBlob } from './exporters';
 import {
@@ -219,7 +219,7 @@ export function FurnitureScene({
     renderer.toneMappingExposure = 0.94;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const width = Math.max(300, container.clientWidth);
     const height = Math.max(260, container.clientHeight);
@@ -416,11 +416,33 @@ export function FurnitureScene({
       thickness: 0.02,
     });
     const ledMat = new THREE.MeshStandardMaterial({
-      color: 0xfff0cc,
-      emissive: 0xffd27d,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
+      color: 0xfff3d4,
+      emissive: 0xffc766,
+      emissiveIntensity: 2.3,
+      roughness: 0.15,
     });
+    const ledWashMat = new THREE.MeshBasicMaterial({
+      color: 0xffd78a,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const copperPipeMat = new THREE.MeshStandardMaterial({
+      color: 0xb87333,
+      roughness: 0.3,
+      metalness: 0.85,
+    });
+    const photoPlaneMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+    });
+    let loadedPhotoUrl: string | undefined;
+    let loadedPhotoTex: THREE.Texture | null = null;
+    let loadedPhotoAspect = 16 / 9;
+
     const highlightMat = new THREE.LineBasicMaterial({ color: 0x1d4ed8 });
     const dimLineMat = new THREE.LineBasicMaterial({ color: 0x334155 });
 
@@ -488,6 +510,44 @@ export function FurnitureScene({
         return makeBox(w, h, d, mats, true, verticalGrain, true);
       }
       return makeBox(w, h, d, baseMat, true, verticalGrain, true);
+    }
+
+    /** Builds a trapezoidal extruded panel with bottom at y=0 and top sloping from leftH to rightH */
+    function makeSlopedQuadBox(
+      w: number,
+      leftH: number,
+      rightH: number,
+      d: number,
+      baseMat: THREE.Material,
+    ): THREE.Mesh {
+      const shape2d = new THREE.Shape();
+      shape2d.moveTo(-w / 2, 0);
+      shape2d.lineTo(w / 2, 0);
+      shape2d.lineTo(w / 2, rightH);
+      shape2d.lineTo(-w / 2, leftH);
+      shape2d.closePath();
+
+      const geo = new THREE.ExtrudeGeometry(shape2d, { depth: d, bevelEnabled: false, steps: 1 });
+      geo.translate(0, 0, -d / 2);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      if (pos && uv) {
+        for (let i = 0; i < uv.count; i++) {
+          uv.setXY(i, (pos.getX(i) + w / 2) / TEXTURE_TILE_METERS, pos.getY(i) / TEXTURE_TILE_METERS);
+        }
+        uv.needsUpdate = true;
+      }
+      geo.computeVertexNormals();
+      createdGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, baseMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      const edgesGeo = new THREE.EdgesGeometry(geo);
+      createdGeometries.push(edgesGeo);
+      const rim = new THREE.LineSegments(edgesGeo, edgeSeamMat);
+      rim.userData.isHelperOverlay = true;
+      mesh.add(rim);
+      return mesh;
     }
 
     function addDimensionLabelSprite(text: string, pos: THREE.Vector3) {
@@ -725,34 +785,84 @@ export function FurnitureScene({
         shape === 'u_shape' ? effectiveMods.filter((item) => item.mod.wing === 'left') : [];
 
       const activeMain = mainMods.length > 0 ? mainMods : effectiveMods;
-      const totalW = activeMain.reduce((acc, item) => acc + item.dims.widthMm * MM, 0);
-      const maxH = Math.max(...effectiveMods.map((item) => item.dims.heightMm * MM));
+      const groundMainMods = activeMain.filter((item) => item.mod.level !== 'upper_wall');
+      const upperWallMainMods = activeMain.filter((item) => item.mod.level === 'upper_wall');
+      const linearSpanMods = groundMainMods.length > 0 ? groundMainMods : activeMain;
+      const separateUpperWallMods = groundMainMods.length > 0 ? upperWallMainMods : [];
+
+      const totalW = linearSpanMods.reduce((acc, item) => acc + item.dims.widthMm * MM, 0);
+      const maxH = Math.max(
+        ...effectiveMods.map((item) => {
+          const sl = getModuleSlopeHeights(item.mod, cfg, item.dims.heightMm);
+          return sl.maxHeightMm * MM;
+        }),
+      );
       const maxD = Math.max(...activeMain.map((item) => item.dims.depthMm * MM));
       const fillerM = (cfg.cornerFillerMm ?? 50) * MM;
 
       const baseH = cfg.baseStyle === 'suspendu' ? 0.22 : cfg.baseHeightMm * MM;
+      let activeLedPointLights = 0;
 
       const furnOffsetX = room.enabled ? room.furnitureOffsetXMm * MM : 0;
       const furnOffsetZ = room.enabled && cfg.baseStyle !== 'suspendu' ? room.baseboardDepthMm * MM : 0;
       furnitureGroup.position.set(furnOffsetX, 0, furnOffsetZ);
       dimensionsGroup.position.set(furnOffsetX, 0, furnOffsetZ);
 
-      // Build architectural room context (wall, baseboard, window, outlets, radiators, switches)
+      // Build architectural room context (wall / calibrated room photo, baseboard, window, outlets, radiators, switches)
       if (room.enabled) {
         const wallW = room.wallWidthMm * MM;
         const wallH = room.wallHeightMm * MM;
         const wallZ = -maxD / 2 - 0.04;
         wallMat.color.set(room.wallColorHex || '#f0ede6');
 
-        const backWall = makeBox(wallW, wallH, 0.08, wallMat, false);
-        backWall.position.set(0, wallH / 2, wallZ);
-        roomGroup.add(backWall);
+        if (room.photoDataUrl) {
+          if (loadedPhotoUrl !== room.photoDataUrl) {
+            loadedPhotoUrl = room.photoDataUrl;
+            if (loadedPhotoTex) {
+              loadedPhotoTex.dispose();
+              loadedPhotoTex = null;
+            }
+            const img = new Image();
+            img.onload = () => {
+              if (disposed) return;
+              loadedPhotoAspect = Math.max(0.4, img.naturalWidth / Math.max(1, img.naturalHeight));
+              const tex = new THREE.Texture(img);
+              tex.colorSpace = THREE.SRGBColorSpace;
+              tex.needsUpdate = true;
+              loadedPhotoTex = tex;
+              photoPlaneMat.map = tex;
+              photoPlaneMat.needsUpdate = true;
+              rebuildFurniture();
+              requestRender();
+            };
+            img.src = room.photoDataUrl;
+          }
+          if (loadedPhotoTex) {
+            const pWidth = Math.max(1.2, (room.photoWallWidthMm ?? 3400) * MM);
+            const pHeight = pWidth / loadedPhotoAspect;
+            const px = (room.photoOffsetXMm ?? 0) * MM;
+            const py = pHeight / 2 + (room.photoOffsetYMm ?? 0) * MM;
+            photoPlaneMat.map = loadedPhotoTex;
+            photoPlaneMat.opacity = Math.min(1, Math.max(0.25, room.photoOpacity ?? 0.94));
+            photoPlaneMat.needsUpdate = true;
+            const photoGeo = new THREE.PlaneGeometry(pWidth, pHeight);
+            createdGeometries.push(photoGeo);
+            const photoWall = new THREE.Mesh(photoGeo, photoPlaneMat);
+            photoWall.position.set(px, py, wallZ - 0.02);
+            photoWall.renderOrder = -1;
+            roomGroup.add(photoWall);
+          }
+        } else {
+          const backWall = makeBox(wallW, wallH, 0.08, wallMat, false);
+          backWall.position.set(0, wallH / 2, wallZ);
+          roomGroup.add(backWall);
 
-        // Side corner stub to anchor perspective
-        const returnLen = Math.max(maxD + 0.9, rightMods.length > 0 || leftMods.length > 0 ? 1.8 : 0.9);
-        const leftReturn = makeBox(0.08, wallH, returnLen, wallMat, false);
-        leftReturn.position.set(-wallW / 2 - 0.04, wallH / 2, returnLen / 2 + wallZ - 0.04);
-        roomGroup.add(leftReturn);
+          // Side corner stub to anchor perspective
+          const returnLen = Math.max(maxD + 0.9, rightMods.length > 0 || leftMods.length > 0 ? 1.8 : 0.9);
+          const leftReturn = makeBox(0.08, wallH, returnLen, wallMat, false);
+          leftReturn.position.set(-wallW / 2 - 0.04, wallH / 2, returnLen / 2 + wallZ - 0.04);
+          roomGroup.add(leftReturn);
+        }
 
         // Wall baseboard
         if (room.baseboardHeightMm > 0 && room.baseboardDepthMm > 0) {
@@ -889,36 +999,51 @@ export function FurnitureScene({
         let localCursorX = -wingTotalW / 2;
 
         wingMods.forEach(({ mod, dims }) => {
+          const slope = getModuleSlopeHeights(mod, cfg, dims.heightMm);
           const w = dims.widthMm * MM;
-          const h = dims.heightMm * MM;
+          const h = slope.maxHeightMm * MM;
+          const leftH = slope.leftHeightMm * MM;
+          const rightH = slope.rightHeightMm * MM;
+          const minH = slope.minHeightMm * MM;
           const d = dims.depthMm * MM;
+          const isUpperWall = mod.level === 'upper_wall';
+          const effectiveBaseY = isUpperWall ? (mod.elevationMm ?? 1450) * MM : baseH;
           const modCenterX = localCursorX + w / 2;
-          const modCenterY = baseH + h / 2;
+          const modCenterY = effectiveBaseY + h / 2;
           const modCenterZ = (d - wingMaxD) / 2;
 
           const modGroup = new THREE.Group();
           modGroup.position.set(modCenterX, modCenterY, modCenterZ);
           targetParent.add(modGroup);
 
-          const isCoff = mod.exterior.frontType === 'coffre';
+          const isCoff = mod.exterior.frontType === 'coffre' && !slope.isSloped;
           const isOpen = mod.exterior.frontType === 'niche';
           const carcassD = isCoff || isOpen ? d : Math.max(0.18, d - tFront - gap);
           const carcassZOffset = isCoff || isOpen ? 0 : -(tFront + gap) / 2;
           const innerW = Math.max(0.08, w - 2 * tVis);
-          const innerH = Math.max(0.08, h - (isCoff ? tFront + tHid : tVis + tHid));
+          const innerH = Math.max(0.08, minH - (isCoff ? tFront + tHid : tVis + tHid));
 
           const registerExplode = (obj: THREE.Object3D, dir: THREE.Vector3) => {
             explodableParts.push({ object: obj, basePos: obj.position.clone(), offsetDir: dir });
           };
 
-          // Left & right sides (vertical grain + birch ply multi-layer edge when bouleau)
-          const leftJoue = makePanelBox(tVis, isCoff ? h - tFront : h, carcassD, cfg.visibleMaterialId, visMat, true);
-          leftJoue.position.set(-w / 2 + tVis / 2, isCoff ? -tFront / 2 : 0, carcassZOffset);
+          // Wall French-cleat mounting brackets for upper-wall modules
+          if (isUpperWall) {
+            const cleatRail = makeBox(innerW * 0.85, 0.038, 0.012, brushedNickelMat, false);
+            cleatRail.position.set(0, h / 2 - tVis - 0.045, carcassZOffset - carcassD / 2 - 0.004);
+            modGroup.add(cleatRail);
+          }
+
+          // Left & right sides (vertical grain + birch ply + sloped heights when mansard enabled)
+          const leftSideH = isCoff ? leftH - tFront : leftH;
+          const rightSideH = isCoff ? rightH - tFront : rightH;
+          const leftJoue = makePanelBox(tVis, leftSideH, carcassD, cfg.visibleMaterialId, visMat, true);
+          leftJoue.position.set(-w / 2 + tVis / 2, -h / 2 + leftSideH / 2, carcassZOffset);
           modGroup.add(leftJoue);
           registerExplode(leftJoue, new THREE.Vector3(-0.14, 0, 0));
 
-          const rightJoue = makePanelBox(tVis, isCoff ? h - tFront : h, carcassD, cfg.visibleMaterialId, visMat, true);
-          rightJoue.position.set(w / 2 - tVis / 2, isCoff ? -tFront / 2 : 0, carcassZOffset);
+          const rightJoue = makePanelBox(tVis, rightSideH, carcassD, cfg.visibleMaterialId, visMat, true);
+          rightJoue.position.set(w / 2 - tVis / 2, -h / 2 + rightSideH / 2, carcassZOffset);
           modGroup.add(rightJoue);
           registerExplode(rightJoue, new THREE.Vector3(0.14, 0, 0));
 
@@ -929,26 +1054,33 @@ export function FurnitureScene({
           registerExplode(bottom, new THREE.Vector3(0, -0.1, 0));
 
           // Soft interior corner AO shadow strips inside carcass corners
-          const aoStripL = makeBox(0.018, innerH, 0.018, innerAoMat, false);
-          aoStripL.position.set(-innerW / 2 + 0.009, 0, carcassZOffset - carcassD / 2 + 0.014);
+          const aoStripL = makeBox(0.018, Math.max(0.08, leftH - tVis - tHid), 0.018, innerAoMat, false);
+          aoStripL.position.set(-innerW / 2 + 0.009, -h / 2 + leftH / 2, carcassZOffset - carcassD / 2 + 0.014);
           aoStripL.userData.isHelperOverlay = true;
-          const aoStripR = makeBox(0.018, innerH, 0.018, innerAoMat, false);
-          aoStripR.position.set(innerW / 2 - 0.009, 0, carcassZOffset - carcassD / 2 + 0.014);
+          const aoStripR = makeBox(0.018, Math.max(0.08, rightH - tVis - tHid), 0.018, innerAoMat, false);
+          aoStripR.position.set(innerW / 2 - 0.009, -h / 2 + rightH / 2, carcassZOffset - carcassD / 2 + 0.014);
           aoStripR.userData.isHelperOverlay = true;
           modGroup.add(aoStripL, aoStripR);
 
-          // Rear cleat
+          // Rear cleat (aligned under lowest top corner)
           const cleat = makeBox(innerW, 0.068, tHid, hidMat, true, false);
-          cleat.position.set(0, h / 2 - tVis - 0.036, carcassZOffset - carcassD / 2 + tHid / 2 + 0.004);
+          cleat.position.set(0, -h / 2 + minH - tVis - 0.036, carcassZOffset - carcassD / 2 + tHid / 2 + 0.004);
           modGroup.add(cleat);
 
-          // Optional back panel
+          // Optional back panel (trapezoidal when mansard sloped)
           if (cfg.backPanelType !== 'none') {
             const backT = cfg.backPanelType === 'hdf_3mm' ? 0.004 : tHid;
-            const backPanel = makeBox(innerW + 0.006, h - 0.01, backT, hidMat, true, false);
-            backPanel.position.set(0, 0, carcassZOffset - carcassD / 2 + backT / 2);
-            modGroup.add(backPanel);
-            registerExplode(backPanel, new THREE.Vector3(0, 0, -0.18));
+            if (slope.isSloped) {
+              const backPanel = makeSlopedQuadBox(innerW + 0.006, leftH - 0.01, rightH - 0.01, backT, hidMat);
+              backPanel.position.set(0, -h / 2 + 0.005, carcassZOffset - carcassD / 2 + backT / 2);
+              modGroup.add(backPanel);
+              registerExplode(backPanel, new THREE.Vector3(0, 0, -0.18));
+            } else {
+              const backPanel = makeBox(innerW + 0.006, h - 0.01, backT, hidMat, true, false);
+              backPanel.position.set(0, 0, carcassZOffset - carcassD / 2 + backT / 2);
+              modGroup.add(backPanel);
+              registerExplode(backPanel, new THREE.Vector3(0, 0, -0.18));
+            }
 
             if (mod.constraints.cableAccess) {
               const grommetGeo = new THREE.TorusGeometry(0.028, 0.005, 10, 24);
@@ -959,24 +1091,37 @@ export function FurnitureScene({
             }
           }
 
-          // Top panel
+          // Top panel (horizontal or beveled mansard slope)
           if (!isCoff) {
-            const topPanel = makePanelBox(innerW, tVis, carcassD, cfg.visibleMaterialId, visMat, false);
-            topPanel.position.set(0, h / 2 - tVis / 2, carcassZOffset);
-            modGroup.add(topPanel);
-            registerExplode(topPanel, new THREE.Vector3(0, 0.14, 0));
+            if (slope.isSloped) {
+              const slopeLen = Math.hypot(innerW, rightH - leftH);
+              const slopeAngle = Math.atan2(rightH - leftH, innerW);
+              const topPanel = makePanelBox(slopeLen, tVis, carcassD, cfg.visibleMaterialId, visMat, false);
+              const avgTopY = -h / 2 + (leftH + rightH) / 2 - tVis / 2;
+              topPanel.position.set(0, avgTopY, carcassZOffset);
+              topPanel.rotation.z = slopeAngle;
+              modGroup.add(topPanel);
+              registerExplode(topPanel, new THREE.Vector3(0, 0.14, 0));
+            } else {
+              const topPanel = makePanelBox(innerW, tVis, carcassD, cfg.visibleMaterialId, visMat, false);
+              topPanel.position.set(0, h / 2 - tVis / 2, carcassZOffset);
+              modGroup.add(topPanel);
+              registerExplode(topPanel, new THREE.Vector3(0, 0.14, 0));
+            }
           }
 
-          // Interior vertical dividers
+          // Interior vertical dividers (clipped to sloped ceiling when mansard active)
           const divs = mod.interior.verticalDividers;
           for (let dv = 0; dv < divs; dv++) {
-            const frac = (dv + 1) / (divs + 1) - 0.5;
-            const divMesh = makePanelBox(tHid, innerH, carcassD - 0.02, cfg.hiddenMaterialId, hidMat, true);
-            divMesh.position.set(frac * innerW, (tHid - tVis) / 2, carcassZOffset);
+            const frac = (dv + 1) / (divs + 1);
+            const hAtDiv = leftH + (rightH - leftH) * frac;
+            const divH = Math.max(0.08, hAtDiv - tVis - tHid);
+            const divMesh = makePanelBox(tHid, divH, carcassD - 0.02, cfg.hiddenMaterialId, hidMat, true);
+            divMesh.position.set((frac - 0.5) * innerW, -h / 2 + tHid + divH / 2, carcassZOffset);
             modGroup.add(divMesh);
           }
 
-          // Interior shelves
+          // Interior shelves (kept under sloped ceiling clearance)
           const shelves = mod.interior.shelvesCount;
           const shelfMat = isOpen ? visMat : hidMat;
           const shelfMatId = isOpen ? cfg.visibleMaterialId : cfg.hiddenMaterialId;
@@ -1006,11 +1151,92 @@ export function FurnitureScene({
             modGroup.add(trayRunnerL, trayRunnerR);
           }
 
-          // Warm LED strip
+          // Specialized dressing: oval chrome wardrobe hanging rod + hangers
+          if (mod.interior.wardrobeRod && innerH > 0.25) {
+            const rodY = -h / 2 + minH - tVis - 0.065;
+            const rodGeo = new THREE.CylinderGeometry(0.011, 0.011, innerW - 0.014, 16);
+            createdGeometries.push(rodGeo);
+            const rod = new THREE.Mesh(rodGeo, brushedNickelMat);
+            rod.rotation.z = Math.PI / 2;
+            rod.scale.set(1.3, 1, 0.78); // oval profile
+            rod.position.set(0, rodY, carcassZOffset);
+            rod.castShadow = true;
+            const flangeL = makeBox(0.012, 0.036, 0.028, brushedNickelMat, false);
+            flangeL.position.set(-innerW / 2 + 0.007, rodY, carcassZOffset);
+            const flangeR = makeBox(0.012, 0.036, 0.028, brushedNickelMat, false);
+            flangeR.position.set(innerW / 2 - 0.007, rodY, carcassZOffset);
+            modGroup.add(rod, flangeL, flangeR);
+            for (let hg = -1; hg <= 1; hg++) {
+              const hx = hg * Math.min(0.11, innerW * 0.22);
+              const hangerBar = makeBox(0.008, 0.008, 0.24, visMat, false);
+              hangerBar.position.set(hx, rodY - 0.055, carcassZOffset);
+              const hook = makeBox(0.004, 0.05, 0.004, brushedNickelMat, false);
+              hook.position.set(hx, rodY - 0.025, carcassZOffset);
+              modGroup.add(hangerBar, hook);
+            }
+          }
+
+          // Specialized dressing: pull-out trouser rack on ball-bearing slides
+          if (mod.interior.trouserRack && innerH > 0.2) {
+            const rackY = -h / 2 + tHid + Math.min(0.24, innerH * 0.35);
+            const rackD = carcassD - 0.06;
+            const rackW = innerW - 0.03;
+            const sideBarL = makeBox(0.018, 0.024, rackD, blackSteelMat, false);
+            sideBarL.position.set(-rackW / 2, rackY, carcassZOffset);
+            const sideBarR = makeBox(0.018, 0.024, rackD, blackSteelMat, false);
+            sideBarR.position.set(rackW / 2, rackY, carcassZOffset);
+            modGroup.add(sideBarL, sideBarR);
+            const barCount = Math.max(4, Math.min(8, Math.floor(rackD / 0.055)));
+            for (let rb = 0; rb < barCount; rb++) {
+              const bz = carcassZOffset - rackD / 2 + 0.035 + (rb / Math.max(1, barCount - 1)) * (rackD - 0.07);
+              const barGeo = new THREE.CylinderGeometry(0.006, 0.006, rackW - 0.01, 10);
+              createdGeometries.push(barGeo);
+              const barMesh = new THREE.Mesh(barGeo, brushedNickelMat);
+              barMesh.rotation.z = Math.PI / 2;
+              barMesh.position.set(0, rackY, bz);
+              modGroup.add(barMesh);
+            }
+          }
+
+          // Specialized laundry / bathroom: plumbing chase cutout + copper/PVC pipes
+          if (mod.interior.plumbingCutout && mod.interior.plumbingCutout !== 'none') {
+            const px =
+              mod.interior.plumbingCutout === 'rear_left'
+                ? -innerW / 2 + 0.075
+                : mod.interior.plumbingCutout === 'rear_right'
+                  ? innerW / 2 - 0.075
+                  : 0;
+            const pz = carcassZOffset - carcassD / 2 + 0.055;
+            const chaseBox = makeBox(0.13, 0.13, 0.11, blackSteelMat, false);
+            chaseBox.position.set(px, -h / 2 + tHid + 0.065, pz);
+            const pipeGeo = new THREE.CylinderGeometry(0.018, 0.018, minH - tVis, 12);
+            createdGeometries.push(pipeGeo);
+            const pipeA = new THREE.Mesh(pipeGeo, copperPipeMat);
+            pipeA.position.set(px - 0.026, -h / 2 + minH / 2, pz);
+            const pipeB = new THREE.Mesh(pipeGeo, brushedNickelMat);
+            pipeB.position.set(px + 0.026, -h / 2 + minH / 2, pz);
+            modGroup.add(chaseBox, pipeA, pipeB);
+          }
+
+          // Active 2700K LED strip (emissive diffuser + real PointLight illumination + warm glow wash)
           if (mod.interior.ledStrip) {
-            const ledBar = makeBox(innerW - 0.03, 0.008, 0.012, ledMat, false);
-            ledBar.position.set(0, h / 2 - tVis - 0.006, carcassZOffset + carcassD / 2 - 0.03);
+            const ledY = -h / 2 + minH - tVis - 0.008;
+            const ledBar = makeBox(innerW - 0.03, 0.009, 0.014, ledMat, false);
+            ledBar.position.set(0, ledY, carcassZOffset + carcassD / 2 - 0.03);
             modGroup.add(ledBar);
+
+            const glowWash = new THREE.Mesh(new THREE.PlaneGeometry(innerW - 0.04, Math.max(0.12, innerH - 0.04)), ledWashMat);
+            createdGeometries.push(glowWash.geometry);
+            glowWash.position.set(0, -h / 2 + minH / 2, carcassZOffset - carcassD / 2 + 0.016);
+            glowWash.userData.isHelperOverlay = true;
+            modGroup.add(glowWash);
+
+            if (activeLedPointLights < 4) {
+              const ledPoint = new THREE.PointLight(0xffcc78, 1.45, 1.35, 2);
+              ledPoint.position.set(0, ledY - 0.04, carcassZOffset + 0.04);
+              modGroup.add(ledPoint);
+              activeLedPointLights += 1;
+            }
           }
 
           // Front elements
@@ -1074,24 +1300,49 @@ export function FurnitureScene({
             const pivot = new THREE.Group();
             const hingeX = isLeft ? -doorW / 2 : doorW / 2;
             pivot.position.set(hingeX, 0, frontZ);
-            const door = buildDoorFrontGroup(mod, doorW, doorH, tFront, frontMat, true);
-            door.position.set(-hingeX, 0, 0);
-            if (!isLeft) {
-              door.children.forEach((ch) => {
-                if (ch.position.x > doorW * 0.2) ch.position.x = -ch.position.x;
-              });
+            if (slope.isSloped) {
+              const dLeftH = Math.max(0.12, leftH - 2 * gap);
+              const dRightH = Math.max(0.12, rightH - 2 * gap);
+              const door = new THREE.Group();
+              const slab = makeSlopedQuadBox(doorW, dLeftH, dRightH, tFront, frontMat);
+              slab.position.set(0, -h / 2 + gap, 0);
+              door.add(slab);
+              door.position.set(-hingeX, 0, 0);
+              const hHeight = isLeft ? dLeftH : dRightH;
+              const hingeGrp = new THREE.Group();
+              hingeGrp.position.set(0, -h / 2 + gap + hHeight / 2, 0);
+              addEuroHinges(
+                hingeGrp,
+                modGroup,
+                isLeft ? 'left' : 'right',
+                doorW,
+                hHeight,
+                tFront,
+                isLeft ? -innerW / 2 : innerW / 2,
+                frontZ,
+              );
+              door.add(hingeGrp);
+              pivot.add(door);
+            } else {
+              const door = buildDoorFrontGroup(mod, doorW, doorH, tFront, frontMat, true);
+              door.position.set(-hingeX, 0, 0);
+              if (!isLeft) {
+                door.children.forEach((ch) => {
+                  if (ch.position.x > doorW * 0.2) ch.position.x = -ch.position.x;
+                });
+              }
+              addEuroHinges(
+                door,
+                modGroup,
+                isLeft ? 'left' : 'right',
+                doorW,
+                doorH,
+                tFront,
+                isLeft ? -innerW / 2 : innerW / 2,
+                frontZ,
+              );
+              pivot.add(door);
             }
-            addEuroHinges(
-              door,
-              modGroup,
-              isLeft ? 'left' : 'right',
-              doorW,
-              doorH,
-              tFront,
-              isLeft ? -innerW / 2 : innerW / 2,
-              frontZ,
-            );
-            pivot.add(door);
             modGroup.add(pivot);
             animatedPivots.push({
               moduleId: mod.id,
@@ -1104,24 +1355,55 @@ export function FurnitureScene({
           } else if (mod.exterior.frontType === 'double_porte') {
             const leafW = (w - 3 * gap) / 2;
             const doorH = h - 2 * gap;
+            const midSlopeH = (leftH + rightH) / 2;
 
             const leftPivot = new THREE.Group();
             leftPivot.position.set(-w / 2 + gap, 0, frontZ);
-            const leftDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, true);
-            leftDoor.position.set(leafW / 2, 0, 0);
-            addEuroHinges(leftDoor, modGroup, 'left', leafW, doorH, tFront, -innerW / 2, frontZ);
-            leftPivot.add(leftDoor);
+            if (slope.isSloped) {
+              const lLeftH = Math.max(0.12, leftH - 2 * gap);
+              const lMidH = Math.max(0.12, midSlopeH - 2 * gap);
+              const leftDoor = new THREE.Group();
+              const slab = makeSlopedQuadBox(leafW, lLeftH, lMidH, tFront, frontMat);
+              slab.position.set(0, -h / 2 + gap, 0);
+              leftDoor.add(slab);
+              leftDoor.position.set(leafW / 2, 0, 0);
+              const hingeGrp = new THREE.Group();
+              hingeGrp.position.set(0, -h / 2 + gap + lLeftH / 2, 0);
+              addEuroHinges(hingeGrp, modGroup, 'left', leafW, lLeftH, tFront, -innerW / 2, frontZ);
+              leftDoor.add(hingeGrp);
+              leftPivot.add(leftDoor);
+            } else {
+              const leftDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, true);
+              leftDoor.position.set(leafW / 2, 0, 0);
+              addEuroHinges(leftDoor, modGroup, 'left', leafW, doorH, tFront, -innerW / 2, frontZ);
+              leftPivot.add(leftDoor);
+            }
             modGroup.add(leftPivot);
 
             const rightPivot = new THREE.Group();
             rightPivot.position.set(w / 2 - gap, 0, frontZ);
-            const rightDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, true);
-            rightDoor.position.set(-leafW / 2, 0, 0);
-            rightDoor.children.forEach((ch) => {
-              if (ch.position.x > leafW * 0.2) ch.position.x = -ch.position.x;
-            });
-            addEuroHinges(rightDoor, modGroup, 'right', leafW, doorH, tFront, innerW / 2, frontZ);
-            rightPivot.add(rightDoor);
+            if (slope.isSloped) {
+              const rMidH = Math.max(0.12, midSlopeH - 2 * gap);
+              const rRightH = Math.max(0.12, rightH - 2 * gap);
+              const rightDoor = new THREE.Group();
+              const slab = makeSlopedQuadBox(leafW, rMidH, rRightH, tFront, frontMat);
+              slab.position.set(0, -h / 2 + gap, 0);
+              rightDoor.add(slab);
+              rightDoor.position.set(-leafW / 2, 0, 0);
+              const hingeGrp = new THREE.Group();
+              hingeGrp.position.set(0, -h / 2 + gap + rRightH / 2, 0);
+              addEuroHinges(hingeGrp, modGroup, 'right', leafW, rRightH, tFront, innerW / 2, frontZ);
+              rightDoor.add(hingeGrp);
+              rightPivot.add(rightDoor);
+            } else {
+              const rightDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, true);
+              rightDoor.position.set(-leafW / 2, 0, 0);
+              rightDoor.children.forEach((ch) => {
+                if (ch.position.x > leafW * 0.2) ch.position.x = -ch.position.x;
+              });
+              addEuroHinges(rightDoor, modGroup, 'right', leafW, doorH, tFront, innerW / 2, frontZ);
+              rightPivot.add(rightDoor);
+            }
             modGroup.add(rightPivot);
 
             animatedPivots.push(
@@ -1133,9 +1415,10 @@ export function FurnitureScene({
           } else if (mod.exterior.frontType === 'tiroirs_2' || mod.exterior.frontType === 'tiroirs_3') {
             const count = mod.exterior.frontType === 'tiroirs_3' ? 3 : 2;
             const dw = w - 2 * gap;
-            const dh = (h - (count + 1) * gap) / count;
+            const usableDrawerH = slope.isSloped ? minH : h;
+            const dh = (usableDrawerH - (count + 1) * gap) / count;
             for (let dr = 0; dr < count; dr++) {
-              const dy = h / 2 - gap - dh / 2 - dr * (dh + gap);
+              const dy = -h / 2 + usableDrawerH - gap - dh / 2 - dr * (dh + gap);
               const drawerGroup = new THREE.Group();
               drawerGroup.position.set(0, dy, frontZ);
               const face = buildDoorFrontGroup(mod, dw, dh, tFront, frontMat, false);
@@ -1174,12 +1457,19 @@ export function FurnitureScene({
             }
           } else if (mod.exterior.frontType === 'abattant') {
             const dw = w - 2 * gap;
-            const dh = h - 2 * gap;
+            const dh = (slope.isSloped ? minH : h) - 2 * gap;
             const flapPivot = new THREE.Group();
-            flapPivot.position.set(0, -dh / 2, frontZ);
-            const flap = buildDoorFrontGroup(mod, dw, dh, tFront, frontMat, false);
-            flap.position.set(0, dh / 2, 0);
-            flapPivot.add(flap);
+            flapPivot.position.set(0, -h / 2 + gap, frontZ);
+            if (slope.isSloped) {
+              const dLeftH = Math.max(0.12, leftH - 2 * gap);
+              const dRightH = Math.max(0.12, rightH - 2 * gap);
+              const flap = makeSlopedQuadBox(dw, dLeftH, dRightH, tFront, frontMat);
+              flapPivot.add(flap);
+            } else {
+              const flap = buildDoorFrontGroup(mod, dw, dh, tFront, frontMat, false);
+              flap.position.set(0, dh / 2, 0);
+              flapPivot.add(flap);
+            }
 
             const stayTargetL = new THREE.Object3D();
             stayTargetL.position.set(-innerW / 2 + 0.016, dh * 0.56, -tFront / 2 - 0.005);
@@ -1194,14 +1484,14 @@ export function FurnitureScene({
               mod.id,
               'flap_stay',
               modGroup,
-              new THREE.Vector3(-innerW / 2 + 0.016, dh * 0.18, frontZ - 0.14),
+              new THREE.Vector3(-innerW / 2 + 0.016, -h / 2 + dh * 0.65, frontZ - 0.14),
               stayTargetL,
             );
             createDynamicStrut(
               mod.id,
               'flap_stay',
               modGroup,
-              new THREE.Vector3(innerW / 2 - 0.016, dh * 0.18, frontZ - 0.14),
+              new THREE.Vector3(innerW / 2 - 0.016, -h / 2 + dh * 0.65, frontZ - 0.14),
               stayTargetR,
             );
 
@@ -1288,11 +1578,24 @@ export function FurnitureScene({
           }
 
           localCursorX += w;
+          // Render main linear run (ground modules + optional stacked/upper wall modules)
         });
       };
 
-      // Render main linear run
-      renderWing(activeMain, furnitureGroup, maxD, true);
+      renderWing(linearSpanMods, furnitureGroup, maxD, true);
+
+      if (separateUpperWallMods.length > 0) {
+        const upperTotalW = separateUpperWallMods.reduce((acc, item) => acc + item.dims.widthMm * MM, 0);
+        let upperCursorX = -upperTotalW / 2;
+        separateUpperWallMods.forEach(({ mod, dims }) => {
+          const w = dims.widthMm * MM;
+          const upperGroup = new THREE.Group();
+          upperGroup.position.set(upperCursorX + w / 2, 0, 0);
+          furnitureGroup.add(upperGroup);
+          renderWing([{ mod: { ...mod, widthMm: dims.widthMm }, dims }], upperGroup, maxD, false);
+          upperCursorX += w;
+        });
+      }
 
       // Render right 90° wing (L / U layout)
       if (rightMods.length > 0) {
@@ -1335,11 +1638,18 @@ export function FurnitureScene({
           new THREE.Vector3(0, 0.07, frontZ + 0.04),
         );
 
+        const globalTopY = Math.max(
+          ...effectiveMods.map((item) => {
+            const sl = getModuleSlopeHeights(item.mod, cfg, item.dims.heightMm);
+            const modBase = item.mod.level === 'upper_wall' ? (item.mod.elevationMm ?? 1450) * MM : baseH;
+            return modBase + sl.maxHeightMm * MM;
+          }),
+        );
         const rightX = totalW / 2 + 0.1;
-        addDimLine(new THREE.Vector3(rightX, 0, maxD / 2), new THREE.Vector3(rightX, baseH + maxH, maxD / 2));
+        addDimLine(new THREE.Vector3(rightX, 0, maxD / 2), new THREE.Vector3(rightX, globalTopY, maxD / 2));
         addDimensionLabelSprite(
-          `H ${Math.round((baseH + maxH) / MM)} mm`,
-          new THREE.Vector3(rightX + 0.08, (baseH + maxH) / 2 + 0.04, maxD / 2),
+          `H ${Math.round(globalTopY / MM)} mm`,
+          new THREE.Vector3(rightX + 0.08, globalTopY / 2 + 0.04, maxD / 2),
         );
 
         addDimLine(new THREE.Vector3(rightX, 0.015, -maxD / 2), new THREE.Vector3(rightX, 0.015, maxD / 2));
@@ -1407,14 +1717,26 @@ export function FurnitureScene({
       const baseH = cfg.baseStyle === 'suspendu' ? 0.22 : cfg.baseHeightMm * MM;
       const mainMods = shape === 'linear' ? cfg.modules : cfg.modules.filter((m) => (m.wing ?? 'main') === 'main');
       const sideMods = shape === 'linear' ? [] : cfg.modules.filter((m) => m.wing === 'right' || m.wing === 'left');
-      const mainW = (mainMods.length > 0 ? mainMods : cfg.modules).reduce(
+      const groundMain = mainMods.filter((m) => m.level !== 'upper_wall');
+      const spanMods = groundMain.length > 0 ? groundMain : mainMods;
+      const mainW = (spanMods.length > 0 ? spanMods : cfg.modules).reduce(
         (acc, m) => acc + getEffectiveModuleDims(m, cfg).widthMm * MM,
         0,
       );
+      const upperW = mainMods
+        .filter((m) => m.level === 'upper_wall')
+        .reduce((acc, m) => acc + getEffectiveModuleDims(m, cfg).widthMm * MM, 0);
       const wingMaxLen = sideMods.reduce((acc, m) => Math.max(acc, getEffectiveModuleDims(m, cfg).widthMm * MM), 0);
-      const totalW = Math.max(mainW, mainW + wingMaxLen * 0.45);
-      const maxModH = Math.max(...cfg.modules.map((m) => getEffectiveModuleDims(m, cfg).heightMm * MM));
-      return { totalW, totalH: maxModH + baseH };
+      const totalW = Math.max(mainW, upperW, mainW + wingMaxLen * 0.45);
+      const maxTop = Math.max(
+        ...cfg.modules.map((m) => {
+          const eff = getEffectiveModuleDims(m, cfg);
+          const sl = getModuleSlopeHeights(m, cfg, eff.heightMm);
+          const y0 = m.level === 'upper_wall' ? (m.elevationMm ?? 1450) * MM : baseH;
+          return y0 + sl.maxHeightMm * MM;
+        }),
+      );
+      return { totalW, totalH: maxTop };
     }
 
     function computeOrthoHalfH(totalW: number, totalH: number, asp: number) {
@@ -1815,6 +2137,10 @@ export function FurnitureScene({
       leatherMat.dispose();
       glassMat.dispose();
       ledMat.dispose();
+      ledWashMat.dispose();
+      copperPipeMat.dispose();
+      photoPlaneMat.dispose();
+      if (loadedPhotoTex) loadedPhotoTex.dispose();
       highlightMat.dispose();
       dimLineMat.dispose();
       renderer.dispose();

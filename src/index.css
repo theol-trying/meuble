@@ -84,6 +84,7 @@ html.dark input[type="range"].studio-slider::-moz-range-thumb {
   body[data-print-mode="cutlist"] #tarifs-tiers,
   body[data-print-mode="cutlist"] #debit-planches,
   body[data-print-mode="cutlist"] #section-notice-ikea,
+  body[data-print-mode="cutlist"] #section-etiquettes-atelier,
   body[data-print-mode="cutlist"] #section-assistant-commande,
   body[data-print-mode="cutlist"] #section-gabarits-1-1 {
     display: none !important;
@@ -92,6 +93,7 @@ html.dark input[type="range"].studio-slider::-moz-range-thumb {
   body[data-print-mode="notice"] #tarifs-tiers,
   body[data-print-mode="notice"] #debit-planches,
   body[data-print-mode="notice"] #section-commande-decoupe,
+  body[data-print-mode="notice"] #section-etiquettes-atelier,
   body[data-print-mode="notice"] #section-assistant-commande,
   body[data-print-mode="notice"] #section-gabarits-1-1 {
     display: none !important;
@@ -100,11 +102,27 @@ html.dark input[type="range"].studio-slider::-moz-range-thumb {
     break-before: auto !important;
     page-break-before: auto !important;
   }
+  body[data-print-mode="labels"] #studio-3d,
+  body[data-print-mode="labels"] #tarifs-tiers,
+  body[data-print-mode="labels"] #debit-planches,
+  body[data-print-mode="labels"] #section-commande-decoupe,
+  body[data-print-mode="labels"] #section-notice-ikea,
+  body[data-print-mode="labels"] #section-assistant-commande,
+  body[data-print-mode="labels"] #section-gabarits-1-1 {
+    display: none !important;
+  }
+  body[data-print-mode="labels"] #section-etiquettes-atelier {
+    break-before: auto !important;
+    page-break-before: auto !important;
+    border: none !important;
+    padding: 0 !important;
+  }
   body[data-print-mode="counter"] #studio-3d,
   body[data-print-mode="counter"] #tarifs-tiers,
   body[data-print-mode="counter"] #debit-planches,
   body[data-print-mode="counter"] #section-commande-decoupe,
   body[data-print-mode="counter"] #section-notice-ikea,
+  body[data-print-mode="counter"] #section-etiquettes-atelier,
   body[data-print-mode="counter"] #section-gabarits-1-1 {
     display: none !important;
   }
@@ -113,6 +131,7 @@ html.dark input[type="range"].studio-slider::-moz-range-thumb {
   body[data-print-mode="templates"] #debit-planches,
   body[data-print-mode="templates"] #section-commande-decoupe,
   body[data-print-mode="templates"] #section-notice-ikea,
+  body[data-print-mode="templates"] #section-etiquettes-atelier,
   body[data-print-mode="templates"] #section-assistant-commande {
     display: none !important;
   }

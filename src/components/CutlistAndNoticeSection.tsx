@@ -1,17 +1,50 @@
-import { useRef } from 'react';
-import { Download, FileCode2, FileJson, Printer, Wrench } from 'lucide-react';
+import { useMemo, useRef } from 'react';
+import { Archive, Download, FileCode2, FileJson, Printer, QrCode, Wrench } from 'lucide-react';
 import { computeHardwareBom, getEffectiveModuleDims } from '../core/engine';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from '../core/materials';
-import type { CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
+import { computeInteractiveNesting } from '../core/nesting';
+import {
+  buildWorkshopLabels,
+  encodeQrMatrix,
+  generateWorkshopLabelsHtml,
+} from '../core/workshopLabels';
+import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
 import { IkeaStepIllustration, type IkeaStepId } from './IkeaNoticeIllustrations';
 
 interface CutlistAndNoticeSectionProps {
   config: FurnitureConfig;
   cutList: CutPiece[];
   cost: CostBreakdown;
+  nestingBoards?: BoardLayout[];
+  onDownloadZip?: () => void;
+  activeStepFilter?: string | null;
 }
 
-function triggerPrintMode(mode: 'cutlist' | 'notice' | 'all') {
+function QrMatrixSvg({ payload, sizePx = 68 }: { payload: string; sizePx?: number }) {
+  const matrix = useMemo(() => encodeQrMatrix(payload), [payload]);
+  const n = matrix.length;
+  const qz = 2;
+  const total = n + qz * 2;
+  return (
+    <svg
+      width={sizePx}
+      height={sizePx}
+      viewBox={`0 0 ${total} ${total}`}
+      shapeRendering="crispEdges"
+      className="bg-white border border-zinc-200 rounded shrink-0"
+      aria-label={`QR code ${payload}`}
+    >
+      <rect x={0} y={0} width={total} height={total} fill="#ffffff" />
+      {matrix.map((row, r) =>
+        row.map((dark, c) =>
+          dark ? <rect key={`${r}-${c}`} x={c + qz} y={r + qz} width={1} height={1} fill="#111827" /> : null,
+        ),
+      )}
+    </svg>
+  );
+}
+
+function triggerPrintMode(mode: 'cutlist' | 'notice' | 'labels' | 'all') {
   document.body.dataset.printMode = mode;
   const reset = () => {
     delete document.body.dataset.printMode;
@@ -23,7 +56,14 @@ function triggerPrintMode(mode: 'cutlist' | 'notice' | 'all') {
   window.setTimeout(reset, 1500);
 }
 
-export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNoticeSectionProps) {
+export function CutlistAndNoticeSection({
+  config,
+  cutList,
+  cost,
+  nestingBoards,
+  onDownloadZip,
+  activeStepFilter = null,
+}: CutlistAndNoticeSectionProps) {
   const noticeRef = useRef<HTMLDivElement | null>(null);
   const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
   const totalH = config.defaultHeightMm + (config.baseStyle === 'suspendu' ? 0 : config.baseHeightMm);
@@ -254,6 +294,30 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
     }
   }
 
+  const baseShareUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '';
+
+  const resolvedBoards = useMemo(
+    () => nestingBoards ?? computeInteractiveNesting(config, cutList, woodSupplier),
+    [nestingBoards, config, cutList, woodSupplier],
+  );
+
+  const workshopLabels = useMemo(
+    () => buildWorkshopLabels(config, cutList, resolvedBoards, baseShareUrl),
+    [config, cutList, resolvedBoards, baseShareUrl],
+  );
+
+  const downloadWorkshopLabelsHtml = () => {
+    const html = generateWorkshopLabelsHtml(config, workshopLabels);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `etiquettes-atelier-qr-${totalW}mm.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <section id="notice-montage" className="space-y-6">
       {/* 1. Cutlist & Merchant Order Table */}
@@ -441,41 +505,163 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
 
         {/* 6 Detailed IKEA Illustrated Steps */}
         <div className="notice-cards grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {assemblySteps.map((step) => (
-            <article
-              key={step.num}
-              className="border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 bg-zinc-50/50 dark:bg-zinc-800/30 flex flex-col justify-between gap-3 print-break-inside-avoid"
+          {assemblySteps.map((step) => {
+            const isHighlighted = activeStepFilter === step.num;
+            return (
+              <article
+                key={step.num}
+                id={`notice-step-${step.num}`}
+                className={`border rounded-xl p-4 flex flex-col justify-between gap-3 print-break-inside-avoid transition-colors ${
+                  isHighlighted
+                    ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 ring-2 ring-amber-400/50'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-800/30'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-zinc-900 dark:bg-amber-600 text-white font-mono text-xs font-bold">
+                      {step.num}
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate">{step.hardwareUsed}</span>
+                  </div>
+
+                  <IkeaStepIllustration
+                    step={step.num}
+                    modulesCount={config.modules.length}
+                    hasStruts={hasStruts}
+                    hasDrawers={hasDrawers}
+                    hasHinges={hasHinges}
+                    hasLed={hasLed}
+                    baseLabel={baseLabel}
+                  />
+
+                  <div>
+                    <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{step.title}</h3>
+                    <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5">{step.piecesUsed}</div>
+                  </div>
+
+                  <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">{step.body}</p>
+                </div>
+
+                <div className="text-[11px] text-zinc-600 dark:text-zinc-300 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2">
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">Astuce atelier :</span> {step.tip}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 3. Printable Workshop QR Sticker Sheet */}
+      <div
+        id="section-etiquettes-atelier"
+        data-testid="workshop-labels-section"
+        className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 lg:p-8 space-y-5 print-page-break"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <QrCode className="w-3.5 h-3.5" />
+              <span>Repérage post-découpe · Étiquettes autocollantes A4 (3 colonnes)</span>
+            </div>
+            <h2 className="text-xl font-bold text-zinc-900 dark:text-zinc-50 mt-0.5">
+              Planche d’étiquettes d’atelier QR ({workshopLabels.length} pièces)
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            {onDownloadZip && (
+              <button
+                type="button"
+                onClick={onDownloadZip}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Tout exporter (.ZIP)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={downloadWorkshopLabelsHtml}
+              data-testid="btn-download-labels-html"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-zinc-900 dark:bg-amber-600 text-white font-mono text-xs font-bold">
-                    {step.num}
+              <FileCode2 className="w-3.5 h-3.5" />
+              <span>Planche A4 (.html)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerPrintMode('labels')}
+              data-testid="btn-print-labels"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>PDF Étiquettes</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {workshopLabels.map((lbl) => (
+            <div
+              key={lbl.uid}
+              data-testid={`workshop-label-${lbl.uid}`}
+              className="border border-zinc-300 dark:border-zinc-700 rounded-xl p-3 bg-zinc-50/70 dark:bg-zinc-800/40 flex items-center justify-between gap-3 print-break-inside-avoid"
+            >
+              <div className="min-w-0 space-y-1 flex-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-mono text-xs font-bold px-1.5 py-0.5 rounded bg-zinc-900 dark:bg-amber-600 text-white">
+                    {lbl.uid}
                   </span>
-                  <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate">{step.hardwareUsed}</span>
+                  <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                    Pan. #{lbl.boardNumber}
+                  </span>
+                  {lbl.bevelNote && (
+                    <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                      {lbl.bevelNote}
+                    </span>
+                  )}
                 </div>
 
-                <IkeaStepIllustration
-                  step={step.num}
-                  modulesCount={config.modules.length}
-                  hasStruts={hasStruts}
-                  hasDrawers={hasDrawers}
-                  hasHinges={hasHinges}
-                  hasLed={hasLed}
-                  baseLabel={baseLabel}
-                />
-
-                <div>
-                  <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{step.title}</h3>
-                  <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5">{step.piecesUsed}</div>
+                <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                  {lbl.partName} · <span className="font-normal text-zinc-500">{lbl.moduleName}</span>
                 </div>
 
-                <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">{step.body}</p>
+                <div className="font-mono text-[11px] font-bold text-zinc-800 dark:text-zinc-200 tabular-nums">
+                  {lbl.dimsLabel} · Ep. {lbl.thicknessMm} mm
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[10px] text-zinc-600 dark:text-zinc-400">
+                  <span>{lbl.materialName}</span>
+                  {lbl.grainDirection === 'horizontal' && (
+                    <span className="font-semibold text-amber-800 dark:text-amber-300">→ Fil</span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-0.5 text-[10px] font-mono">
+                  <span className="text-zinc-500">Chants :</span>
+                  {(['top', 'bottom', 'left', 'right'] as const).map((side) => {
+                    const active = lbl.edgeSides[side];
+                    const short = side === 'top' ? 'H' : side === 'bottom' ? 'B' : side === 'left' ? 'G' : 'D';
+                    return (
+                      <span
+                        key={side}
+                        className={`px-1 rounded border ${
+                          active
+                            ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-amber-600 dark:border-amber-600 font-bold'
+                            : 'border-zinc-300 dark:border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        {short}
+                      </span>
+                    );
+                  })}
+                  <span className="ml-auto text-zinc-500">Étape {lbl.assemblyStep}</span>
+                </div>
               </div>
 
-              <div className="text-[11px] text-zinc-600 dark:text-zinc-300 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2">
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">Astuce atelier :</span> {step.tip}
-              </div>
-            </article>
+              <QrMatrixSvg payload={lbl.qrPayload} sizePx={68} />
+            </div>
           ))}
         </div>
       </div>

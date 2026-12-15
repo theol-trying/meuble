@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeftRight,
   Copy,
   FolderOpen,
@@ -29,6 +30,7 @@ import { VariantComparatorModal } from './components/VariantComparatorModal';
 import {
   buildCutList,
   calculateProjectCost,
+  computeDeliveryPassageCheck,
   computeStructuralChecks,
   createDefaultConfig,
   distributeTotalWidthMm,
@@ -39,6 +41,7 @@ import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './core/materials'
 import { computeInteractiveNesting } from './core/nesting';
 import { STARTER_PROJECT_PRESETS } from './core/presets';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './core/roomCollision';
+import { buildCompleteProjectZip } from './core/zipExport';
 import type {
   AtelierUserProfile,
   FurnitureConfig,
@@ -136,7 +139,19 @@ export default function App() {
     future: [],
   });
 
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('step')) return 'docs';
+    }
+    return 'studio';
+  });
+  const [activeStepFilter] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('step');
+    }
+    return null;
+  });
   const [selectedModuleId, setSelectedModuleId] = useState<string>(() => config.modules[0]?.id ?? 'mod-1');
   const [activeTab, setActiveTab] = useState<'dimensions' | 'styles'>('dimensions');
   const [showDimensions, setShowDimensions] = useState<boolean>(true);
@@ -619,6 +634,10 @@ export default function App() {
     () => calculateProjectCost(config, cutList, activeSupplier, activeHardwareOverride, nestingBoards),
     [config, cutList, activeSupplier, activeHardwareOverride, nestingBoards],
   );
+  const deliveryReport = useMemo(
+    () => computeDeliveryPassageCheck(config, cutList, activeCost),
+    [config, cutList, activeCost],
+  );
 
   const comparisons = useMemo<SupplierComparisonRow[]>(() => {
     const rows = (Object.keys(suppliers) as SupplierId[]).map((id) => {
@@ -900,6 +919,26 @@ export default function App() {
 
   const totalActualW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
 
+  const handleDownloadCompleteZip = useCallback(() => {
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const zipBytes = buildCompleteProjectZip({
+      config,
+      cutList,
+      cost: activeCost,
+      nestingBoards,
+      supplierName: activeSupplier.name,
+      shareBaseUrl: baseUrl,
+    });
+    const slug = (config.projectName || 'projet-meuble')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    triggerBlobDownload(
+      new Blob([zipBytes.slice().buffer], { type: 'application/zip' }),
+      `dossier-atelier-${slug || 'meuble'}-${totalActualW}mm.zip`,
+    );
+  }, [config, cutList, activeCost, nestingBoards, activeSupplier.name, totalActualW]);
+
   const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
     { id: 'studio', label: 'Studio 3D' },
     { id: 'suppliers', label: 'Tarifs & Stocks' },
@@ -1005,6 +1044,18 @@ export default function App() {
               <span className="px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded">
                 {savedProjects.length}
               </span>
+            </button>
+
+            {/* Complete Production .ZIP Archive */}
+            <button
+              type="button"
+              onClick={handleDownloadCompleteZip}
+              data-testid="btn-export-zip"
+              title="Exporter le dossier complet (Notice, Gabarits 1:1, CSV, DXF/SVG/NC, Étiquettes QR)"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100 bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 rounded-lg hover:bg-amber-200 dark:hover:bg-amber-800/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Archive className="w-3.5 h-3.5 text-amber-800 dark:text-amber-300" />
+              <span className="hidden sm:inline">.ZIP</span>
             </button>
 
             {/* Print */}
@@ -1280,6 +1331,7 @@ export default function App() {
               cutList={cutList}
               supplier={activeSupplier}
               boardsOverride={nestingBoards}
+              deliveryReport={deliveryReport}
               grainLockByZone={grainLockByZone}
               onToggleGrainLock={(zone) =>
                 setGrainLockByZone((prev) => ({ ...prev, [zone]: !prev[zone] }))
@@ -1291,7 +1343,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* TAB 4: Notice, Order Assistant, Consumables & 1:1 Drilling Templates */}
+        {/* TAB 4: Notice, Order Assistant, Consumables, QR Labels & 1:1 Drilling Templates */}
         <div className={workspaceTab === 'docs' ? 'block space-y-6' : 'hidden print:block space-y-6'}>
           <OrderAssistantSection
             config={config}
@@ -1299,7 +1351,14 @@ export default function App() {
             cost={activeCost}
             supplierName={activeSupplier.name}
           />
-          <CutlistAndNoticeSection config={config} cutList={cutList} cost={activeCost} />
+          <CutlistAndNoticeSection
+            config={config}
+            cutList={cutList}
+            cost={activeCost}
+            nestingBoards={nestingBoards}
+            onDownloadZip={handleDownloadCompleteZip}
+            activeStepFilter={activeStepFilter}
+          />
           <DrillingTemplatesSection config={config} />
         </div>
       </main>
