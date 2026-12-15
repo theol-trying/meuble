@@ -22,6 +22,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 520,
     defaultThicknessMm: 18,
     basePricePerM2: 18.5,
+    creepFactor: 0.6,
   },
   sapin_epicea: {
     id: 'sapin_epicea',
@@ -37,6 +38,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 470,
     defaultThicknessMm: 18,
     basePricePerM2: 16.0,
+    creepFactor: 0.6,
   },
   chene_massif: {
     id: 'chene_massif',
@@ -52,6 +54,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 710,
     defaultThicknessMm: 20,
     basePricePerM2: 58.0,
+    creepFactor: 0.6,
   },
   noyer_massif: {
     id: 'noyer_massif',
@@ -67,6 +70,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 640,
     defaultThicknessMm: 20,
     basePricePerM2: 79.0,
+    creepFactor: 0.6,
   },
   contreplaque_bouleau: {
     id: 'contreplaque_bouleau',
@@ -82,6 +86,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 680,
     defaultThicknessMm: 15,
     basePricePerM2: 26.5,
+    creepFactor: 0.8,
   },
   melamine_blanc: {
     id: 'melamine_blanc',
@@ -97,6 +102,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 670,
     defaultThicknessMm: 18,
     basePricePerM2: 14.5,
+    creepFactor: 2.25,
   },
   laque_sauge: {
     id: 'laque_sauge',
@@ -112,6 +118,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 730,
     defaultThicknessMm: 18,
     basePricePerM2: 29.0,
+    creepFactor: 2.25,
   },
   laque_anthracite: {
     id: 'laque_anthracite',
@@ -127,6 +134,7 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 730,
     defaultThicknessMm: 18,
     basePricePerM2: 29.0,
+    creepFactor: 2.25,
   },
   osb_3: {
     id: 'osb_3',
@@ -142,10 +150,30 @@ export const MATERIALS_CATALOG: Record<MaterialId, MaterialSpec> = {
     densityKgM3: 630,
     defaultThicknessMm: 15,
     basePricePerM2: 11.2,
+    creepFactor: 1.5,
+  },
+  hdf_3mm: {
+    id: 'hdf_3mm',
+    name: 'HDF brut (fonds)',
+    category: 'panneau',
+    colorHex: '#8A6A4A',
+    grainHex: '#7A5C3E',
+    roughness: 0.8,
+    metalness: 0.01,
+    clearcoat: 0.02,
+    pattern: 'matte_solid',
+    youngModulusMPa: 4000,
+    densityKgM3: 850,
+    defaultThicknessMm: 3,
+    basePricePerM2: 5.5,
+    creepFactor: 2.25,
+    selectable: false,
   },
 };
 
 export const MATERIAL_LIST: MaterialSpec[] = Object.values(MATERIALS_CATALOG);
+/** Matériaux proposés pour les faces visibles, façades et structure (hors fonds techniques). */
+export const SELECTABLE_MATERIALS: MaterialSpec[] = MATERIAL_LIST.filter((m) => m.selectable !== false);
 
 function makeOffers(
   supplierCode: string,
@@ -190,6 +218,7 @@ function makeOffers(
     laque_sauge: build('laque_sauge', 'SAU18', 'Panneau MDF pré-laqué Sauge 2440×1220×18 mm', 2440, 1220, 18, 86.0),
     laque_anthracite: build('laque_anthracite', 'ANT18', 'Panneau MDF teinté / laqué Anthracite 2440×1220×18 mm', 2440, 1220, 18, 84.0),
     osb_3: build('osb_3', 'OSB15', 'Dalle / panneau OSB 3 sans formaldéhyde 2500×1250×15 mm', 2500, 1250, 15, 29.9),
+    hdf_3mm: build('hdf_3mm', 'HDF3', 'Panneau HDF brut 2440×1220×3 mm (fonds de meuble)', 2440, 1220, 3, 14.9),
   };
 }
 

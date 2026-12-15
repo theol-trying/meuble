@@ -1,5 +1,13 @@
-import { getEffectiveModuleDims } from './engine.ts';
+import { getEffectiveModuleDims, hingesPerDoor } from './engine.ts';
 import type { FurnitureConfig } from './types.ts';
+
+/** Positions des charnières : à 100 mm des bords, les autres réparties régulièrement. */
+function evenlySpacedHinges(doorHeightMm: number): number[] {
+  const n = hingesPerDoor(doorHeightMm);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(Math.round(100 + (i * (doorHeightMm - 200)) / (n - 1)));
+  return out;
+}
 
 export interface DrillingHole {
   xMm: number;
@@ -72,9 +80,7 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
       const yOffsets =
         ft === 'abattant' || ft === 'coffre'
           ? [100, Math.max(180, dims.widthMm - 100)]
-          : doorH > 1000
-            ? [100, Math.round(doorH / 2), doorH - 100]
-            : [100, doorH - 100];
+          : evenlySpacedHinges(doorH);
 
       for (const hy of yOffsets) {
         // K = 5 mm margin + 17.5 mm radius = 22.5 mm from door edge

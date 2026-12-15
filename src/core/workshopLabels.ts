@@ -241,10 +241,10 @@ function getStepForCode(code: string): { step: number; title: string } {
   if (code.startsWith('BASE') || code.startsWith('ANGLE')) {
     return { step: 3, title: 'Socle & Liaison angle' };
   }
-  if (suffix === 'S' || suffix === 'E' || suffix === 'TI') {
+  if (suffix === 'S' || suffix === 'E' || suffix.startsWith('TI')) {
     return { step: 4, title: 'Aménagements intérieurs' };
   }
-  if (suffix === 'P' || suffix === 'P2' || suffix === 'TF' || suffix === 'TC' || suffix === 'C' || suffix === 'FA') {
+  if (suffix === 'P' || suffix === 'P2' || suffix === 'TF' || suffix.startsWith('TC') || suffix === 'C' || suffix === 'FA') {
     return { step: 5, title: 'Façades & Réglages' };
   }
   if (suffix === 'D' || suffix === 'T') {

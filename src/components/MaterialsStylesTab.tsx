@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { MATERIAL_LIST } from '../core/materials';
+import { SELECTABLE_MATERIALS as MATERIAL_LIST } from '../core/materials';
 import type {
   DoorStyle,
   FrontType,

@@ -110,12 +110,16 @@ function autoNestZone(
 
   for (const item of sorted) {
     const canRotate = !grainLock && !item.grainLocked;
+    // Dimensions réelles (jamais rognées) : une pièce plus grande que le panneau doit apparaître
+    // comme telle au lieu d'être silencieusement « casée ».
     const orientations: Array<{ w: number; h: number; rotated: boolean }> = [
-      { w: Math.min(boardLengthMm, item.lengthMm), h: Math.min(boardWidthMm, item.widthMm), rotated: false },
+      { w: item.lengthMm, h: item.widthMm, rotated: false },
     ];
-    if (canRotate && item.widthMm <= boardLengthMm && item.lengthMm <= boardWidthMm) {
+    if (canRotate) {
       orientations.push({ w: item.widthMm, h: item.lengthMm, rotated: true });
     }
+    const fitting = orientations.filter((o) => o.w <= boardLengthMm && o.h <= boardWidthMm);
+    if (fitting.length > 0) orientations.splice(0, orientations.length, ...fitting);
     // Prefer orientation with smaller shelf height if rotation allowed
     if (orientations.length > 1) {
       orientations.sort((a, b) => a.h - b.h);
@@ -295,45 +299,35 @@ export function computeInteractiveNesting(
     }
   }
 
-  const visOffer = supplier.offers[config.visibleMaterialId];
-  const frontOffer = supplier.offers[config.frontMaterialId];
-  const hidOffer = supplier.offers[config.hiddenMaterialId];
-
-  const visRes = autoNestZone(
-    'visible',
-    config.visibleMaterialId,
-    config.visibleThicknessMm,
-    zoneBuckets.visible,
-    visOffer.boardLengthMm,
-    visOffer.boardWidthMm,
-    config.sawKerfMm,
-    options.grainLockByZone.visible,
-    1,
-  );
-  const frontRes = autoNestZone(
-    'front',
-    config.frontMaterialId,
-    config.frontThicknessMm,
-    zoneBuckets.front,
-    frontOffer.boardLengthMm,
-    frontOffer.boardWidthMm,
-    config.sawKerfMm,
-    options.grainLockByZone.front,
-    1 + visRes.boards.length,
-  );
-  const hidRes = autoNestZone(
-    'hidden',
-    config.hiddenMaterialId,
-    config.hiddenThicknessMm,
-    zoneBuckets.hidden,
-    hidOffer.boardLengthMm,
-    hidOffer.boardWidthMm,
-    config.sawKerfMm,
-    options.grainLockByZone.hidden,
-    1 + visRes.boards.length + frontRes.boards.length,
-  );
-
-  const boards: BoardLayout[] = [...visRes.boards, ...frontRes.boards, ...hidRes.boards];
+  // Chaque zone est débitée par matériau ET épaisseur : un fond HDF de 3 mm part sur un panneau
+  // HDF, pas sur le contreplaqué de 15 mm de la structure.
+  const boards: BoardLayout[] = [];
+  for (const zone of ['visible', 'front', 'hidden'] as const) {
+    const groups = new Map<string, ExpandablePiece[]>();
+    for (const item of zoneBuckets[zone]) {
+      const key = `${item.materialId}|${item.thicknessMm}`;
+      const list = groups.get(key);
+      if (list) list.push(item);
+      else groups.set(key, [item]);
+    }
+    for (const items of groups.values()) {
+      const { materialId, thicknessMm } = items[0];
+      const offer = supplier.offers[materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[materialId];
+      const grainLock = options.grainLockByZone[zone] && isMaterialGrained(materialId);
+      const res = autoNestZone(
+        zone,
+        materialId,
+        thicknessMm,
+        items.map((it) => ({ ...it, grainLocked: it.grainLocked && grainLock })),
+        offer.boardLengthMm,
+        offer.boardWidthMm,
+        config.sawKerfMm,
+        grainLock,
+        1 + boards.length,
+      );
+      boards.push(...res.boards);
+    }
+  }
   const boardByIndex = new Map<number, BoardLayout>(boards.map((b) => [b.boardIndex, b]));
 
   // Apply manual drag / move / rotate overrides while validating collisions and bounds
@@ -341,13 +335,19 @@ export function computeInteractiveNesting(
   for (const piece of allPieces) {
     const ov = options.overrides[piece.uid];
     if (!ov) continue;
-    const locked = options.grainLockByZone[piece.zone];
+    const locked = options.grainLockByZone[piece.zone] && isMaterialGrained(piece.materialId);
     piece.rotated = locked ? false : ov.rotated;
     piece.xMm = Math.max(0, Math.round(ov.xMm));
     piece.yMm = Math.max(0, Math.round(ov.yMm));
 
     const targetBoard = boardByIndex.get(ov.boardIndex);
-    if (targetBoard && targetBoard.zone === piece.zone && ov.boardIndex !== piece.boardIndex) {
+    if (
+      targetBoard &&
+      targetBoard.zone === piece.zone &&
+      targetBoard.materialId === piece.materialId &&
+      targetBoard.thicknessMm === piece.thicknessMm &&
+      ov.boardIndex !== piece.boardIndex
+    ) {
       const oldBoard = boardByIndex.get(piece.boardIndex);
       if (oldBoard) {
         oldBoard.pieces = oldBoard.pieces.filter((p) => p.uid !== piece.uid);
@@ -389,6 +389,29 @@ export function computeInteractiveNesting(
   }
 
   return boards;
+}
+
+/**
+ * Estimation du nombre de traits de scie d'un panneau débité en bandes (coupes guillotine) :
+ * une refente par bande qui n'atteint pas le bord du panneau, une coupe de longueur par pièce qui
+ * n'atteint pas le bout, plus une recoupe quand la pièce est moins large que sa bande.
+ */
+export function estimateBoardCuts(board: BoardLayout): number {
+  const shelves = new Map<number, number>();
+  for (const p of board.pieces) {
+    const { hMm } = getPlacedDimensions(p);
+    shelves.set(p.yMm, Math.max(shelves.get(p.yMm) ?? 0, hMm));
+  }
+  let cuts = 0;
+  for (const [y, h] of shelves) {
+    if (y + h < board.boardWidthMm - 1) cuts += 1;
+  }
+  for (const p of board.pieces) {
+    const { wMm, hMm } = getPlacedDimensions(p);
+    if (p.xMm + wMm < board.boardLengthMm - 1) cuts += 1;
+    if (hMm < (shelves.get(p.yMm) ?? hMm) - 1) cuts += 1;
+  }
+  return cuts;
 }
 
 export function generateNestingSvg(boards: BoardLayout[], kerfMm: number): string {

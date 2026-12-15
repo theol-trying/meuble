@@ -1,4 +1,5 @@
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
+import { computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
 import type {
   BoardLayout,
   ConstraintViolation,
@@ -8,7 +9,6 @@ import type {
   FurnitureConfig,
   HardwareBom,
   HardwareBomItem,
-  MaterialId,
   ModuleConfig,
   PackedBoard,
   StructuralCheck,
@@ -168,6 +168,106 @@ export function getModuleSlopeHeights(mod: ModuleConfig, config: FurnitureConfig
   };
 }
 
+/** Épaisseur du fond arrière (0 sans fond). */
+export function backPanelThicknessMm(config: FurnitureConfig): number {
+  return config.backPanelType === 'hdf_3mm' ? 3 : config.backPanelType === 'structural_15mm' ? config.hiddenThicknessMm : 0;
+}
+
+/** Profondeur des joues : pleine profondeur pour coffre et niche, sinon retrait de la façade en applique. */
+export function moduleCarcassDepthMm(mod: ModuleConfig, config: FurnitureConfig, depthMm: number): number {
+  return mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche'
+    ? depthMm
+    : Math.max(180, depthMm - config.frontThicknessMm - config.gapMm);
+}
+
+/** Nombre de charnières par porte selon sa hauteur (règle des fabricants : une tous les 50 à 60 cm). */
+export function hingesPerDoor(doorHeightMm: number): number {
+  if (doorHeightMm <= 1000) return 2;
+  if (doorHeightMm <= 1600) return 3;
+  if (doorHeightMm <= 2200) return 4;
+  return 5;
+}
+
+export const STANDARD_SLIDE_LENGTHS_MM = [250, 300, 350, 400, 450, 500, 550, 600, 650] as const;
+
+/** Plus longue coulisse standard qui tient dans la profondeur utile (250 mm au minimum). */
+export function drawerSlideLengthMm(usableDepthMm: number): number {
+  let best = 250;
+  for (const len of STANDARD_SLIDE_LENGTHS_MM) if (len <= usableDepthMm) best = len;
+  return best;
+}
+
+/** Profondeur utile pour un tiroir : joues moins fond arrière et 10 mm de jeu. */
+export function moduleDrawerDepthMm(mod: ModuleConfig, config: FurnitureConfig): number {
+  const dims = getEffectiveModuleDims(mod, config);
+  return moduleCarcassDepthMm(mod, config, dims.depthMm) - backPanelThicknessMm(config) - 10;
+}
+
+export interface ModuleHardwareCount {
+  hinges: number;
+  doors: number;
+  slidePairs: number;
+  slideLengthMm: number;
+  gasStrutPairs: number;
+  flapStayPairs: number;
+  handles: number;
+  pushLatches: number;
+  wallRails: number;
+  antiTipBrackets: number;
+}
+
+/** Quincaillerie d'un module : source unique pour le devis et la liste d'achats (mêmes quantités). */
+export function countModuleHardware(mod: ModuleConfig, config: FurnitureConfig): ModuleHardwareCount {
+  const dims = getEffectiveModuleDims(mod, config);
+  const doorH = getModuleSlopeHeights(mod, config, dims.heightMm).maxHeightMm - 2 * config.gapMm;
+  const ft = mod.exterior.frontType;
+  const c: ModuleHardwareCount = {
+    hinges: 0,
+    doors: 0,
+    slidePairs: 0,
+    slideLengthMm: drawerSlideLengthMm(moduleDrawerDepthMm(mod, config)),
+    gasStrutPairs: 0,
+    flapStayPairs: 0,
+    handles: 0,
+    pushLatches: 0,
+    wallRails: 0,
+    antiTipBrackets: 0,
+  };
+  if (ft === 'coffre') {
+    c.gasStrutPairs = 1;
+    c.hinges = 2;
+  } else if (ft === 'porte_gauche' || ft === 'porte_droite') {
+    c.doors = 1;
+    c.hinges = hingesPerDoor(doorH);
+  } else if (ft === 'double_porte') {
+    c.doors = 2;
+    c.hinges = 2 * hingesPerDoor(doorH);
+  } else if (ft === 'abattant') {
+    c.doors = 1;
+    c.hinges = 2;
+    c.flapStayPairs = 1;
+  } else if (ft === 'tiroirs_2') {
+    c.slidePairs = 2;
+  } else if (ft === 'tiroirs_3') {
+    c.slidePairs = 3;
+  }
+  if (mod.interior.innerDrawerTray) c.slidePairs += 1;
+  if (ft !== 'niche') {
+    const faces = ft === 'double_porte' ? 2 : ft === 'tiroirs_3' ? 3 : ft === 'tiroirs_2' ? 2 : 1;
+    if (mod.exterior.handleStyle === 'push_open') c.pushLatches = faces;
+    else c.handles = faces;
+  }
+  if (mod.level === 'upper_wall') c.wallRails = 1;
+  else if (mod.level === 'column' || dims.heightMm >= 1400) c.antiTipBrackets = 2;
+  return c;
+}
+
+/** Format de panneau de référence d'un matériau (identique chez toutes les enseignes du catalogue). */
+export function referenceBoardMm(materialId: CutPiece['materialId']): { lengthMm: number; widthMm: number } {
+  const offer = SUPPLIERS_CATALOG.leroy_merlin.offers[materialId];
+  return { lengthMm: offer.boardLengthMm, widthMm: offer.boardWidthMm };
+}
+
 export function applyMansardToConfig(
   config: FurnitureConfig,
   enabled: boolean,
@@ -311,62 +411,138 @@ export function validateConstraints(config: FurnitureConfig): ConstraintViolatio
         message: `${mod.name} : un coffre > 700 mm rend l'accès au fond difficile.`,
       });
     }
+    if ((mod.exterior.frontType === 'tiroirs_2' || mod.exterior.frontType === 'tiroirs_3' || mod.interior.innerDrawerTray) &&
+      moduleDrawerDepthMm(mod, config) < 250) {
+      violations.push({
+        moduleId: mod.id,
+        severity: 'error',
+        message: `${mod.name} : profondeur utile ${moduleDrawerDepthMm(mod, config)} mm, trop faible pour une coulisse de tiroir (250 mm minimum).`,
+      });
+    }
+  }
+
+  // Pièces plus grandes que le panneau du commerce : impossibles à débiter d'un seul tenant.
+  const seen = new Set<string>();
+  for (const piece of buildCutList(config)) {
+    if (seen.has(piece.code)) continue;
+    seen.add(piece.code);
+    const board = referenceBoardMm(piece.materialId);
+    const fitsStraight = piece.lengthMm <= board.lengthMm && piece.widthMm <= board.widthMm;
+    const fitsRotated = piece.widthMm <= board.lengthMm && piece.lengthMm <= board.widthMm;
+    const label = `${piece.moduleName} : ${piece.partName.toLowerCase()} ${piece.lengthMm}×${piece.widthMm} mm`;
+    if (!fitsStraight && !fitsRotated) {
+      violations.push({
+        moduleId: config.modules.some((m) => m.id === piece.moduleId) ? piece.moduleId : undefined,
+        severity: 'error',
+        message: `${label} plus grande que le panneau ${board.lengthMm}×${board.widthMm} mm : réduisez la pièce ou choisissez un matériau en grand format.`,
+      });
+    } else if (!fitsStraight && piece.zone !== 'hidden' && MATERIALS_CATALOG[piece.materialId].pattern !== 'matte_solid') {
+      violations.push({
+        moduleId: config.modules.some((m) => m.id === piece.moduleId) ? piece.moduleId : undefined,
+        severity: 'warning',
+        message: `${label} ne tient qu'en travers du fil du bois : déverrouillez le sens du fil dans le calepinage ou changez de matériau.`,
+      });
+    }
   }
 
   return violations;
 }
 
 /**
- * Euler-Bernoulli uniformly distributed load deflection check:
- * delta_max = (5 * W_total_N * L^3) / (384 * E * I)
- * where I = (b * h^3) / 12 in mm^4, E in MPa (N/mm^2), L in mm.
+ * Flèche d'un élément horizontal sous charge uniformément répartie (Euler-Bernoulli, appuis simples) :
+ * δ = 5·W·L³ / (384·E·I), I = b·h³/12, multipliée par (1 + k_def) sous charge permanente (fluage).
+ *
+ * Charges : « Charge cible » d'un module = charge par niveau, répartie sur ses travées au prorata de
+ * leur largeur. Exception « assise » (80 kg) : une personne peut s'asseoir sur une seule travée, le
+ * plateau reçoit alors toute la charge (de courte durée, sans fluage), les tablettes 30 kg de rangement.
  */
-export function computeStructuralChecks(config: FurnitureConfig): StructuralCheck[] {
-  const visMat = MATERIALS_CATALOG[config.visibleMaterialId];
-  const E = visMat.youngModulusMPa;
-  const t = config.visibleThicknessMm;
+const SEAT_LOAD_KG = 80;
+const STORAGE_UNDER_SEAT_KG = 30;
 
+function deflectionMm(loadKg: number, spanMm: number, depthMm: number, thicknessMm: number, youngMPa: number): number {
+  const I = (depthMm * thicknessMm ** 3) / 12;
+  return (5 * loadKg * 9.81 * spanMm ** 3) / (384 * youngMPa * I);
+}
+
+export function computeStructuralChecks(config: FurnitureConfig): StructuralCheck[] {
   return config.modules.map((mod) => {
     const dims = getEffectiveModuleDims(mod, config);
+    const tVis = config.visibleThicknessMm;
+    const tHid = config.hiddenThicknessMm;
     const dividers = Math.max(0, mod.interior.verticalDividers);
-    // Effective span is divided if internal vertical structural dividers support the top
-    const effectiveSpanMm = Math.max(150, (dims.widthMm - 2 * t) / (dividers + 1));
-    const b = dims.depthMm;
-    const I = (b * Math.pow(t, 3)) / 12;
-    const loadN = mod.constraints.loadTargetKg * 9.81;
-    const sagRaw = (5 * loadN * Math.pow(effectiveSpanMm, 3)) / (384 * E * I);
-    const estimatedSagMm = Math.round(sagRaw * 100) / 100;
-    const maxAllowedSagMm = Math.round((effectiveSpanMm / 300) * 100) / 100;
+    const bays = dividers + 1;
+    const innerW = Math.max(100, dims.widthMm - 2 * tVis);
+    const bayW = Math.max(100, (innerW - dividers * tHid) / bays);
+    const carcassD = moduleCarcassDepthMm(mod, config, dims.depthMm);
+    const isSeat = mod.constraints.loadTargetKg === SEAT_LOAD_KG;
+    const isLid = mod.exterior.frontType === 'coffre';
+    const isOpen = mod.exterior.frontType === 'niche';
 
-    let status: StructuralCheck['status'] = 'ok';
-    let message = `Flèche ${estimatedSagMm.toFixed(2)} mm ≤ limite ${maxAllowedSagMm.toFixed(2)} mm (L/300).`;
-
-    if (estimatedSagMm > maxAllowedSagMm * 1.35) {
-      status = 'critical';
-      message = `Flèche ${estimatedSagMm.toFixed(2)} mm critique (> ${maxAllowedSagMm.toFixed(2)} mm). Passez à ≥ ${t + 4} mm ou ajoutez un séparateur vertical.`;
-    } else if (estimatedSagMm > maxAllowedSagMm) {
-      status = 'warning';
-      message = `Flèche ${estimatedSagMm.toFixed(2)} mm limite (cible ≤ ${maxAllowedSagMm.toFixed(2)} mm). Un renfort ou séparateur est conseillé.`;
+    const elements: Array<{ name: string; materialId: CutPiece['materialId']; t: number; depth: number; loadKg: number; permanent: boolean }> = [
+      {
+        name: isLid ? 'Couvercle' : 'Plateau',
+        materialId: isLid ? config.frontMaterialId : config.visibleMaterialId,
+        t: isLid ? config.frontThicknessMm : tVis,
+        depth: isLid ? dims.depthMm : carcassD,
+        loadKg: isSeat ? mod.constraints.loadTargetKg : (mod.constraints.loadTargetKg * bayW) / innerW,
+        permanent: !isSeat,
+      },
+    ];
+    if (mod.interior.shelvesCount > 0) {
+      const levelKg = isSeat ? STORAGE_UNDER_SEAT_KG : mod.constraints.loadTargetKg;
+      elements.push({
+        name: 'Tablette',
+        materialId: isOpen ? config.visibleMaterialId : config.hiddenMaterialId,
+        t: isOpen ? tVis : tHid,
+        depth: Math.max(140, carcassD - 30),
+        loadKg: (levelKg * bayW) / innerW,
+        permanent: true,
+      });
     }
 
+    let worst: (StructuralCheck & { ratio: number }) | null = null;
+    for (const el of elements) {
+      const mat = MATERIALS_CATALOG[el.materialId];
+      const instant = deflectionMm(el.loadKg, bayW, el.depth, el.t, mat.youngModulusMPa);
+      const finalSag = instant * (el.permanent ? 1 + mat.creepFactor : 1);
+      const estimatedSagMm = Math.round(finalSag * 100) / 100;
+      const maxAllowedSagMm = Math.round((bayW / 300) * 100) / 100;
+      const ratio = finalSag / (bayW / 300);
+      const loadLabel = `${Math.round(el.loadKg)} kg${el.permanent ? ', fluage inclus' : ''}`;
+      let status: StructuralCheck['status'] = 'ok';
+      let message = `${el.name} ${el.t} mm (${mat.name}) : flèche ${estimatedSagMm.toFixed(2)} mm ≤ limite ${maxAllowedSagMm.toFixed(2)} mm (L/300, ${loadLabel}).`;
+      if (ratio > 1.35) {
+        status = 'critical';
+        message = `${el.name} ${el.t} mm (${mat.name}) : flèche ${estimatedSagMm.toFixed(2)} mm critique (> ${maxAllowedSagMm.toFixed(2)} mm, ${loadLabel}). Épaississez-la (≥ ${el.t + 4} mm) ou ajoutez un séparateur vertical.`;
+      } else if (ratio > 1) {
+        status = 'warning';
+        message = `${el.name} ${el.t} mm (${mat.name}) : flèche ${estimatedSagMm.toFixed(2)} mm limite (cible ≤ ${maxAllowedSagMm.toFixed(2)} mm, ${loadLabel}). Un renfort ou un séparateur est conseillé.`;
+      }
+      if (!worst || ratio > worst.ratio) {
+        worst = {
+          moduleId: mod.id,
+          moduleName: mod.name,
+          elementName: el.name,
+          spanMm: Math.round(bayW),
+          thicknessMm: el.t,
+          loadKg: Math.round(el.loadKg),
+          estimatedSagMm,
+          maxAllowedSagMm,
+          status,
+          message,
+          ratio,
+        };
+      }
+    }
+
+    const { ratio: _ratio, ...check } = worst!;
     if (mod.level === 'upper_wall') {
       const estWallKg = Math.round(mod.constraints.loadTargetKg + (dims.widthMm * dims.heightMm) / 38000);
-      message += ` · Fixation murale rail : ${estWallKg} kg (chevilles Ø8 obligatoires).`;
+      check.message += ` · Fixation murale rail : ${estWallKg} kg (chevilles Ø8 obligatoires).`;
     } else if (mod.level === 'column' || dims.heightMm >= 1400) {
-      message += ` · Colonne haute : 2 équerres anti-basculement incluses.`;
+      check.message += ` · Colonne haute : 2 équerres anti-basculement incluses.`;
     }
-
-    return {
-      moduleId: mod.id,
-      moduleName: mod.name,
-      spanMm: Math.round(effectiveSpanMm),
-      thicknessMm: t,
-      loadKg: mod.constraints.loadTargetKg,
-      estimatedSagMm,
-      maxAllowedSagMm,
-      status,
-      message,
-    };
+    return check;
   });
 }
 
@@ -380,7 +556,61 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
   const visName = MATERIALS_CATALOG[config.visibleMaterialId].name;
   const frontName = MATERIALS_CATALOG[config.frontMaterialId].name;
   const hidName = MATERIALS_CATALOG[config.hiddenMaterialId].name;
+  const hdfName = MATERIALS_CATALOG.hdf_3mm.name;
   const edgeMult = config.edgeBanding === 'brut' ? 0 : 1;
+  /** Périmètre complet d'une façade (4 chants), en mètres, pour `qty` pièces. */
+  const perimeterM = (lengthMm: number, widthMm: number, qty = 1) => (edgeMult * qty * 2 * (lengthMm + widthMm)) / 1000;
+
+  /** Caissons de tiroir réels : 2 côtés, avant + arrière, fond HDF rainuré (8 mm par côté). */
+  const pushDrawerBoxes = (
+    mod: ModuleConfig,
+    codeBase: string,
+    label: string,
+    count: number,
+    openingWidthMm: number,
+    boxHeightMm: number,
+    slideLengthMm: number,
+  ) => {
+    const boxW = Math.max(120, openingWidthMm - 26); // 13 mm par coulisse à billes
+    const boxH = Math.max(60, Math.round(boxHeightMm));
+    const common = { moduleId: mod.id, moduleName: mod.name, zone: 'hidden' as const, edgeBandingMeters: 0 };
+    pieces.push({
+      ...common,
+      code: `${codeBase}L`,
+      partName: `${label} : côtés`,
+      materialId: config.hiddenMaterialId,
+      materialName: hidName,
+      qty: 2 * count,
+      lengthMm: slideLengthMm,
+      widthMm: boxH,
+      thicknessMm: tHid,
+      note: `Coulisses ${slideLengthMm} mm · rainure de fond 8 mm à 10 mm du bas`,
+    });
+    pieces.push({
+      ...common,
+      code: `${codeBase}A`,
+      partName: `${label} : avant & arrière`,
+      materialId: config.hiddenMaterialId,
+      materialName: hidName,
+      qty: 2 * count,
+      lengthMm: Math.max(80, boxW - 2 * tHid),
+      widthMm: boxH,
+      thicknessMm: tHid,
+      note: `Entre les côtés · caisson extérieur ${boxW} mm (jeu coulisses 13 mm/côté)`,
+    });
+    pieces.push({
+      ...common,
+      code: `${codeBase}F`,
+      partName: `${label} : fonds`,
+      materialId: 'hdf_3mm',
+      materialName: hdfName,
+      qty: count,
+      lengthMm: Math.max(80, boxW - 2 * tHid + 16),
+      widthMm: Math.max(80, slideLengthMm - 2 * tHid + 16),
+      thicknessMm: 3,
+      note: 'Glissé dans la rainure de 8 mm',
+    });
+  };
 
   config.modules.forEach((mod, idx) => {
     const prefix = `M${idx + 1}`;
@@ -389,9 +619,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     const effectiveMaxH = slope.maxHeightMm;
     const innerW = Math.max(100, dims.widthMm - 2 * tVis);
     const innerH = Math.max(100, slope.minHeightMm - 2 * tVis);
-    const frontD = mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche'
-      ? dims.depthMm
-      : Math.max(180, dims.depthMm - tFront - gap);
+    const frontD = moduleCarcassDepthMm(mod, config, dims.depthMm);
     const plumbing = mod.interior.plumbingCutout && mod.interior.plumbingCutout !== 'none' ? mod.interior.plumbingCutout : null;
     const plumbingLabel = plumbing ? ` · Encoche plomberie 140×140 mm (${plumbing})` : '';
 
@@ -482,7 +710,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         lengthMm: innerW,
         widthMm: Math.max(100, dims.heightMm - tFront - gap),
         thicknessMm: tFront,
-        edgeBandingMeters: edgeMult * (2 * (innerW + dims.heightMm) / 1000),
+        edgeBandingMeters: perimeterM(innerW, Math.max(100, dims.heightMm - tFront - gap)),
         edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         note: 'Fermeture avant du coffre',
       });
@@ -555,8 +783,8 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         moduleName: mod.name,
         partName: config.backPanelType === 'hdf_3mm' ? 'Panneau fond arrière HDF 3mm' : 'Fond arrière structurel',
         zone: 'hidden',
-        materialId: config.hiddenMaterialId,
-        materialName: hidName,
+        materialId: config.backPanelType === 'hdf_3mm' ? 'hdf_3mm' : config.hiddenMaterialId,
+        materialName: config.backPanelType === 'hdf_3mm' ? hdfName : hidName,
         qty: 1,
         lengthMm: innerW + 10,
         widthMm: effectiveMaxH - 10,
@@ -584,7 +812,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         lengthMm: Math.max(120, dims.widthMm - 2 * gap),
         widthMm: Math.max(120, effectiveMaxH - 2 * gap),
         thicknessMm: tFront,
-        edgeBandingMeters: edgeMult * (2 * (dims.widthMm + effectiveMaxH) / 1000),
+        edgeBandingMeters: perimeterM(Math.max(120, dims.widthMm - 2 * gap), Math.max(120, effectiveMaxH - 2 * gap)),
         edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         bevelAngleDeg: slope.bevelAngleDeg || undefined,
         cutShape: slope.isSloped ? 'trapezoid' : 'rect',
@@ -606,7 +834,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         lengthMm: leafW,
         widthMm: Math.max(120, effectiveMaxH - 2 * gap),
         thicknessMm: tFront,
-        edgeBandingMeters: edgeMult * 4 * ((leafW + effectiveMaxH) / 1000),
+        edgeBandingMeters: perimeterM(leafW, Math.max(120, effectiveMaxH - 2 * gap), 2),
         edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         bevelAngleDeg: slope.bevelAngleDeg || undefined,
         cutShape: slope.isSloped ? 'trapezoid' : 'rect',
@@ -615,6 +843,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     } else if (mod.exterior.frontType === 'tiroirs_2' || mod.exterior.frontType === 'tiroirs_3') {
       const count = mod.exterior.frontType === 'tiroirs_3' ? 3 : 2;
       const drawerH = Math.max(90, Math.floor((dims.heightMm - (count + 1) * gap) / count));
+      const drawerFrontW = Math.max(120, dims.widthMm - 2 * gap);
       pieces.push({
         code: `${prefix}-TF`,
         moduleId: mod.id,
@@ -624,28 +853,16 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialId: config.frontMaterialId,
         materialName: frontName,
         qty: count,
-        lengthMm: Math.max(120, dims.widthMm - 2 * gap),
+        lengthMm: drawerFrontW,
         widthMm: drawerH,
         thicknessMm: tFront,
-        edgeBandingMeters: edgeMult * count * (2 * (dims.widthMm + drawerH) / 1000),
+        edgeBandingMeters: perimeterM(drawerFrontW, drawerH, count),
+        edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         note: `Style ${mod.exterior.doorStyle}`,
       });
-      // Drawer boxes in hidden material
-      pieces.push({
-        code: `${prefix}-TC`,
-        moduleId: mod.id,
-        moduleName: mod.name,
-        partName: `Caissons tiroirs (${count}× fond + côtés)`,
-        zone: 'hidden',
-        materialId: config.hiddenMaterialId,
-        materialName: hidName,
-        qty: count * 2,
-        lengthMm: Math.max(120, innerW - 26),
-        widthMm: Math.max(150, frontD - 50),
-        thicknessMm: tHid,
-        edgeBandingMeters: 0,
-        note: 'Jeu coulisses 13 mm/côté',
-      });
+      // Caissons : hauteur limitée par la façade et par la part de hauteur intérieure de chaque tiroir.
+      const boxH = Math.min(drawerH - 40, innerH / count - 30);
+      pushDrawerBoxes(mod, `${prefix}-TC`, 'Caissons tiroirs', count, innerW, boxH, drawerSlideLengthMm(moduleDrawerDepthMm(mod, config)));
     }
 
     // 7. Interior vertical dividers
@@ -683,28 +900,25 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         lengthMm: shelfSpan,
         widthMm: Math.max(140, frontD - 30),
         thicknessMm: isOpen ? tVis : tHid,
-        edgeBandingMeters: edgeMult * mod.interior.shelvesCount * (shelfSpan / 1000),
+        edgeBandingMeters: edgeMult * mod.interior.shelvesCount * (mod.interior.verticalDividers + 1) * (shelfSpan / 1000),
         note: 'Sur taquets Ø5 mm',
       });
     }
 
-    // 9. Inner drawer organizer tray
+    // 9. Inner drawer organizer tray (tiroir à l'anglaise derrière la porte)
     if (mod.interior.innerDrawerTray) {
-      pieces.push({
-        code: `${prefix}-TI`,
-        moduleId: mod.id,
-        moduleName: mod.name,
-        partName: 'Tiroir intérieur à l’anglaise',
-        zone: 'hidden',
-        materialId: config.hiddenMaterialId,
-        materialName: hidName,
-        qty: 1,
-        lengthMm: Math.max(120, innerW - 30),
-        widthMm: Math.max(150, frontD - 60),
-        thicknessMm: tHid,
-        edgeBandingMeters: 0,
-        note: 'Coulisse sortie totale',
-      });
+      const bayW = Math.floor((innerW - mod.interior.verticalDividers * tHid) / (mod.interior.verticalDividers + 1));
+      const behindDoor = ['porte_gauche', 'porte_droite', 'double_porte'].includes(mod.exterior.frontType);
+      // Derrière une porte, des fourrures de 20 mm dégagent la coulisse des charnières.
+      pushDrawerBoxes(
+        mod,
+        `${prefix}-TI`,
+        'Tiroir intérieur à l’anglaise',
+        1,
+        bayW - (behindDoor ? 40 : 0),
+        90,
+        drawerSlideLengthMm(moduleDrawerDepthMm(mod, config)),
+      );
     }
   });
 
@@ -714,6 +928,12 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     const filler = clampMm(config.cornerFillerMm ?? 50, 20, 150);
     const hasRight = config.modules.some((m) => m.wing === 'right');
     const hasLeft = shape === 'u_shape' && config.modules.some((m) => m.wing === 'left');
+    const wingHeight = (wing: 'right' | 'left') => {
+      const heights = config.modules
+        .filter((m) => m.level !== 'upper_wall' && ((m.wing ?? 'main') === wing || (m.wing ?? 'main') === 'main'))
+        .map((m) => getEffectiveModuleDims(m, config).heightMm);
+      return heights.length > 0 ? Math.min(...heights) : config.defaultHeightMm;
+    };
     if (hasRight) {
       pieces.push({
         code: 'ANGLE-FIL-D',
@@ -724,10 +944,10 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialId: config.visibleMaterialId,
         materialName: visName,
         qty: 2,
-        lengthMm: config.defaultHeightMm,
+        lengthMm: wingHeight('right'),
         widthMm: filler,
         thicknessMm: tVis,
-        edgeBandingMeters: edgeMult * (config.defaultHeightMm / 1000),
+        edgeBandingMeters: edgeMult * (wingHeight('right') / 1000),
         note: `Jeu ouverture poignée angle (${filler} mm)`,
       });
     }
@@ -741,133 +961,50 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialId: config.visibleMaterialId,
         materialName: visName,
         qty: 2,
-        lengthMm: config.defaultHeightMm,
+        lengthMm: wingHeight('left'),
         widthMm: filler,
         thicknessMm: tVis,
-        edgeBandingMeters: edgeMult * (config.defaultHeightMm / 1000),
+        edgeBandingMeters: edgeMult * (wingHeight('left') / 1000),
         note: `Jeu ouverture poignée angle (${filler} mm)`,
       });
     }
   }
 
-  // Plinth front/back if plinth base selected
+  // Plinthes avant & arrière : modules posés au sol seulement (pas les meubles hauts), une par aile,
+  // en plusieurs morceaux si l'aile dépasse la longueur du panneau.
   if (config.baseStyle === 'plinthe' && config.baseHeightMm >= 30) {
-    const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
-    pieces.push({
-      code: 'BASE-PL',
-      moduleId: 'base',
-      moduleName: 'Socle / Plinthe',
-      partName: 'Plinthes avant & arrière en retrait',
-      zone: 'visible',
-      materialId: config.visibleMaterialId,
-      materialName: visName,
-      qty: 2,
-      lengthMm: totalW,
-      widthMm: config.baseHeightMm,
-      thicknessMm: tVis,
-      edgeBandingMeters: edgeMult * (totalW / 1000),
-      note: 'Retrait façade 40 mm',
-    });
+    const maxLen = referenceBoardMm(config.visibleMaterialId).lengthMm - 20;
+    const wings: Array<{ wing: 'main' | 'right' | 'left'; code: string; label: string }> = [
+      { wing: 'main', code: 'BASE-PL', label: '' },
+      { wing: 'right', code: 'BASE-PL-D', label: ' (retour droit)' },
+      { wing: 'left', code: 'BASE-PL-G', label: ' (retour gauche)' },
+    ];
+    for (const { wing, code, label } of wings) {
+      const wingLen = config.modules
+        .filter((m) => m.level !== 'upper_wall' && (shape === 'linear' ? true : (m.wing ?? 'main') === wing))
+        .reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+      if (wingLen <= 0 || (shape === 'linear' && wing !== 'main')) continue;
+      const parts = Math.ceil(wingLen / maxLen);
+      const partLen = Math.ceil(wingLen / parts);
+      pieces.push({
+        code,
+        moduleId: 'base',
+        moduleName: 'Socle / Plinthe',
+        partName: `Plinthes avant & arrière en retrait${label}`,
+        zone: 'visible',
+        materialId: config.visibleMaterialId,
+        materialName: visName,
+        qty: 2 * parts,
+        lengthMm: partLen,
+        widthMm: config.baseHeightMm,
+        thicknessMm: tVis,
+        edgeBandingMeters: edgeMult * parts * (partLen / 1000),
+        note: parts > 1 ? `En ${parts} morceaux par face (jonction sous une joue) · retrait 40 mm` : 'Retrait façade 40 mm',
+      });
+    }
   }
 
   return pieces;
-}
-
-interface PackableRect {
-  code: string;
-  label: string;
-  lengthMm: number;
-  widthMm: number;
-}
-
-function packZone(
-  zone: 'visible' | 'front' | 'hidden',
-  materialId: MaterialId,
-  thicknessMm: number,
-  rects: PackableRect[],
-  boardLengthMm: number,
-  boardWidthMm: number,
-  kerfMm: number,
-): { boards: PackedBoard[]; cuts: number; usedAreaMm2: number; totalBoardAreaMm2: number } {
-  if (rects.length === 0) {
-    return { boards: [], cuts: 0, usedAreaMm2: 0, totalBoardAreaMm2: 0 };
-  }
-
-  const matName = MATERIALS_CATALOG[materialId].name;
-  const maxStripWidth = Math.min(boardWidthMm, Math.max(...rects.map((r) => Math.min(r.widthMm, boardWidthMm))));
-  const stripWidth = Math.max(200, Math.min(boardWidthMm, Math.max(maxStripWidth, 450)));
-  const stripsPerBoard = Math.max(1, Math.floor((boardWidthMm + kerfMm) / (stripWidth + kerfMm)));
-
-  // Sort longest first for FFD packing
-  const sorted = [...rects].sort((a, b) => b.lengthMm - a.lengthMm);
-  const strips: Array<{
-    usedLengthMm: number;
-    capacityMm: number;
-    items: Array<{ code: string; label: string; lengthMm: number; widthMm: number }>;
-  }> = [];
-
-  let cuts = 0;
-
-  for (const r of sorted) {
-    // Handle pieces that might exceed a single board by clamping for packing math while still counting cuts
-    const pieceLen = Math.min(boardLengthMm, Math.max(40, r.lengthMm));
-    let placed = false;
-    for (const s of strips) {
-      const needed = s.items.length > 0 ? pieceLen + kerfMm : pieceLen;
-      if (s.usedLengthMm + needed <= boardLengthMm) {
-        s.usedLengthMm += needed;
-        s.items.push({ code: r.code, label: r.label, lengthMm: r.lengthMm, widthMm: r.widthMm });
-        cuts += 1;
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) {
-      strips.push({
-        usedLengthMm: pieceLen,
-        capacityMm: boardLengthMm,
-        items: [{ code: r.code, label: r.label, lengthMm: r.lengthMm, widthMm: r.widthMm }],
-      });
-      cuts += pieceLen < boardLengthMm - 10 ? 1 : 0;
-    }
-  }
-
-  const boards: PackedBoard[] = [];
-  for (let i = 0; i < strips.length; i += stripsPerBoard) {
-    const group = strips.slice(i, i + stripsPerBoard);
-    const boardArea = boardLengthMm * boardWidthMm;
-    const usedArea = group.reduce(
-      (acc, st) => acc + st.items.reduce((sAcc, it) => sAcc + it.lengthMm * it.widthMm, 0),
-      0,
-    );
-    const usedRatio = Math.min(1, usedArea / boardArea);
-    boards.push({
-      boardIndex: boards.length + 1,
-      zone,
-      materialId,
-      materialName: matName,
-      boardLengthMm,
-      boardWidthMm,
-      thicknessMm,
-      usedAreaRatio: Math.round(usedRatio * 100) / 100,
-      wasteAreaRatio: Math.round((1 - usedRatio) * 100) / 100,
-      strips: group.map((st, sIdx) => ({
-        stripIndex: sIdx + 1,
-        usedLengthMm: st.usedLengthMm,
-        capacityMm: st.capacityMm,
-        items: st.items,
-      })),
-    });
-    // Rip cuts when multiple strips per wide sheet
-    if (group.length > 1) {
-      cuts += group.length - 1;
-    }
-  }
-
-  const usedAreaMm2 = rects.reduce((acc, r) => acc + r.lengthMm * r.widthMm, 0);
-  const totalBoardAreaMm2 = boards.length * boardLengthMm * boardWidthMm;
-
-  return { boards, cuts, usedAreaMm2, totalBoardAreaMm2 };
 }
 
 export function calculateProjectCost(
@@ -877,100 +1014,35 @@ export function calculateProjectCost(
   hardwareOverride?: SupplierHardwareTariff,
   nestingBoardsOverride?: BoardLayout[],
 ): CostBreakdown {
-  const zoneRects: Record<'visible' | 'front' | 'hidden', PackableRect[]> = {
-    visible: [],
-    front: [],
-    hidden: [],
-  };
-
   let totalEdgeMeters = 0;
-  let totalVolumeM3 = 0;
   let woodMassKg = 0;
-
   for (const piece of cutList) {
     totalEdgeMeters += piece.edgeBandingMeters;
-    const mat = MATERIALS_CATALOG[piece.materialId];
     const volM3 = (piece.lengthMm / 1000) * (piece.widthMm / 1000) * (piece.thicknessMm / 1000) * piece.qty;
-    totalVolumeM3 += volM3;
-    woodMassKg += volM3 * mat.densityKgM3;
-
-    for (let q = 0; q < piece.qty; q++) {
-      zoneRects[piece.zone].push({
-        code: piece.code,
-        label: piece.partName,
-        lengthMm: piece.lengthMm,
-        widthMm: piece.widthMm,
-      });
-    }
+    woodMassKg += volM3 * MATERIALS_CATALOG[piece.materialId].densityKgM3;
   }
 
-  // If visible & front share the exact same material + thickness, pack them together to avoid artificial waste!
-  const mergeFrontIntoVisible =
-    config.visibleMaterialId === config.frontMaterialId &&
-    config.visibleThicknessMm === config.frontThicknessMm;
+  // Un seul algorithme de débit : le calepinage (celui affiché à l'écran) fixe le nombre de panneaux.
+  const boards: BoardLayout[] =
+    Array.isArray(nestingBoardsOverride) && nestingBoardsOverride.length > 0
+      ? nestingBoardsOverride
+      : computeInteractiveNesting(config, cutList, supplier);
 
-  if (mergeFrontIntoVisible) {
-    zoneRects.visible = [...zoneRects.visible, ...zoneRects.front];
-    zoneRects.front = [];
-  }
-
-  const visOffer = supplier.offers[config.visibleMaterialId];
-  const frontOffer = supplier.offers[config.frontMaterialId];
-  const hidOffer = supplier.offers[config.hiddenMaterialId];
-
-  const visPack = packZone(
-    'visible',
-    config.visibleMaterialId,
-    config.visibleThicknessMm,
-    zoneRects.visible,
-    visOffer.boardLengthMm,
-    visOffer.boardWidthMm,
-    config.sawKerfMm,
-  );
-  const frontPack = packZone(
-    'front',
-    config.frontMaterialId,
-    config.frontThicknessMm,
-    zoneRects.front,
-    frontOffer.boardLengthMm,
-    frontOffer.boardWidthMm,
-    config.sawKerfMm,
-  );
-  const hidPack = packZone(
-    'hidden',
-    config.hiddenMaterialId,
-    config.hiddenThicknessMm,
-    zoneRects.hidden,
-    hidOffer.boardLengthMm,
-    hidOffer.boardWidthMm,
-    config.sawKerfMm,
-  );
-
-  // Use live CNC nesting board counts when provided (Price <-> CNC Nesting sync)
-  const useNestingSync = Array.isArray(nestingBoardsOverride) && nestingBoardsOverride.length > 0;
-  const visBoardsCount = useNestingSync
-    ? nestingBoardsOverride.filter((b) => b.zone === 'visible').length
-    : visPack.boards.length;
-  const frontBoardsCount = useNestingSync
-    ? nestingBoardsOverride.filter((b) => b.zone === 'front').length
-    : frontPack.boards.length;
-  const hidBoardsCount = useNestingSync
-    ? nestingBoardsOverride.filter((b) => b.zone === 'hidden').length
-    : hidPack.boards.length;
-
-  // Adjust board price proportionally if user overrides thickness away from catalog thickness
+  // Prix d'un panneau ajusté si l'épaisseur choisie diffère de celle vendue par l'enseigne.
   const priceScale = (selectedThick: number, offerThick: number) =>
-    Math.max(0.7, Math.min(1.6, selectedThick / Math.max(10, offerThick)));
-
-  const woodVisibleEur =
-    Math.round(visBoardsCount * visOffer.pricePerBoardEur * priceScale(config.visibleThicknessMm, visOffer.thicknessMm) * 100) / 100;
-  const woodFrontEur =
-    Math.round(frontBoardsCount * frontOffer.pricePerBoardEur * priceScale(config.frontThicknessMm, frontOffer.thicknessMm) * 100) / 100;
-  const woodHiddenEur =
-    Math.round(hidBoardsCount * hidOffer.pricePerBoardEur * priceScale(config.hiddenThicknessMm, hidOffer.thicknessMm) * 100) / 100;
+    Math.max(0.6, Math.min(1.6, selectedThick / Math.max(1, offerThick)));
+  const woodByZone = { visible: 0, front: 0, hidden: 0 };
+  let totalCuts = 0;
+  for (const b of boards) {
+    const offer = supplier.offers[b.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[b.materialId];
+    woodByZone[b.zone] += offer.pricePerBoardEur * priceScale(b.thicknessMm, offer.thicknessMm);
+    totalCuts += estimateBoardCuts(b);
+  }
+  const woodVisibleEur = Math.round(woodByZone.visible * 100) / 100;
+  const woodFrontEur = Math.round(woodByZone.front * 100) / 100;
+  const woodHiddenEur = Math.round(woodByZone.hidden * 100) / 100;
 
   const totalWoodEur = Math.round((woodVisibleEur + woodFrontEur + woodHiddenEur) * 100) / 100;
-  const totalCuts = visPack.cuts + frontPack.cuts + hidPack.cuts;
   const billableCuts = Math.max(0, totalCuts - supplier.freeCutsThreshold);
   const cutServiceEur = Math.round(billableCuts * supplier.cutPricePerCutEur * 100) / 100;
 
@@ -985,37 +1057,20 @@ export function calculateProjectCost(
       ? HARDWARE_SUPPLIERS_CATALOG[config.selectedHardwareSupplier]?.tariff ?? supplier.hardware
       : supplier.hardware);
 
-  // Hardware BOM calculation
+  // Quincaillerie : mêmes quantités que la liste d'achats (countModuleHardware).
   let hardwareEur = activeHwTariff.screwsAndBracketsFlatEur;
   let hardwareMassKg = 1.2;
 
   for (const mod of config.modules) {
-    const ft = mod.exterior.frontType;
-    if (ft === 'coffre') {
-      hardwareEur += activeHwTariff.gasStrutPairEur;
-      hardwareMassKg += 0.8;
-    } else if (ft === 'porte_gauche' || ft === 'porte_droite' || ft === 'abattant') {
-      hardwareEur += activeHwTariff.hingePairEur + (mod.interior.softClose ? activeHwTariff.softCloseUpgradeEur : 0);
-      hardwareMassKg += 0.5;
-    } else if (ft === 'double_porte') {
-      hardwareEur += 2 * (activeHwTariff.hingePairEur + (mod.interior.softClose ? activeHwTariff.softCloseUpgradeEur : 0));
-      hardwareMassKg += 1.0;
-    } else if (ft === 'tiroirs_2') {
-      hardwareEur += 2 * activeHwTariff.drawerSlidePairEur;
-      hardwareMassKg += 2.2;
-    } else if (ft === 'tiroirs_3') {
-      hardwareEur += 3 * activeHwTariff.drawerSlidePairEur;
-      hardwareMassKg += 3.3;
-    }
+    const hw = countModuleHardware(mod, config);
+    hardwareEur += (hw.hinges / 2) * activeHwTariff.hingePairEur;
+    if (mod.interior.softClose) hardwareEur += hw.doors * activeHwTariff.softCloseUpgradeEur;
+    // Compas d'abattant : prix d'une paire de vérins (pas de ligne dédiée dans les tarifs).
+    hardwareEur += (hw.gasStrutPairs + hw.flapStayPairs) * activeHwTariff.gasStrutPairEur;
+    hardwareEur += hw.slidePairs * activeHwTariff.drawerSlidePairEur;
+    hardwareEur += hw.handles * activeHwTariff.handleUnitEur;
+    hardwareMassKg += hw.hinges * 0.12 + (hw.gasStrutPairs + hw.flapStayPairs) * 0.8 + hw.slidePairs * 1.1;
 
-    if (mod.exterior.handleStyle !== 'push_open' && ft !== 'niche') {
-      const count = ft === 'double_porte' ? 2 : ft === 'tiroirs_3' ? 3 : ft === 'tiroirs_2' ? 2 : 1;
-      hardwareEur += count * activeHwTariff.handleUnitEur;
-    }
-    if (mod.interior.innerDrawerTray) {
-      hardwareEur += activeHwTariff.drawerSlidePairEur;
-      hardwareMassKg += 1.0;
-    }
     if (mod.interior.ledStrip) {
       hardwareEur += activeHwTariff.ledKitEur;
     }
@@ -1027,13 +1082,8 @@ export function calculateProjectCost(
       hardwareEur += 48.0;
       hardwareMassKg += 2.4;
     }
-    if (mod.level === 'upper_wall') {
-      hardwareEur += 16.5;
-      hardwareMassKg += 1.1;
-    } else if (mod.level === 'column' || mod.heightMm >= 1400) {
-      hardwareEur += 6.5;
-      hardwareMassKg += 0.3;
-    }
+    hardwareEur += hw.wallRails * 16.5 + (hw.antiTipBrackets / 2) * 6.5;
+    hardwareMassKg += hw.wallRails * 1.1 + (hw.antiTipBrackets / 2) * 0.3;
     if (mod.exterior.doorStyle === 'verriere') {
       hardwareEur += 28; // Tempered glass insert allowance
       hardwareMassKg += 3.5;
@@ -1051,45 +1101,33 @@ export function calculateProjectCost(
   const isRawWood = MATERIALS_CATALOG[config.visibleMaterialId].category === 'bois_massif';
   const finishEur = isRawWood ? activeHwTariff.finishOilOrWaxEur : 0;
 
-  const allBoards: PackedBoard[] = useNestingSync
-    ? nestingBoardsOverride.map((b, idx) => ({
-        boardIndex: idx + 1,
-        zone: b.zone,
-        materialId: b.materialId,
-        materialName: b.materialName,
-        boardLengthMm: b.boardLengthMm,
-        boardWidthMm: b.boardWidthMm,
-        thicknessMm: b.thicknessMm,
-        usedAreaRatio: b.usedAreaRatio,
-        wasteAreaRatio: b.wasteAreaRatio,
-        strips: [
-          {
-            stripIndex: 1,
-            usedLengthMm: b.boardLengthMm,
-            capacityMm: b.boardLengthMm,
-            items: b.pieces.map((p) => ({
-              code: p.code,
-              label: p.label,
-              lengthMm: p.rotated ? p.widthMm : p.lengthMm,
-              widthMm: p.rotated ? p.lengthMm : p.widthMm,
-            })),
-          },
-        ],
-      }))
-    : [...visPack.boards, ...frontPack.boards, ...hidPack.boards].map((b, idx) => ({
-        ...b,
-        boardIndex: idx + 1,
-      }));
+  const allBoards: PackedBoard[] = boards.map((b, idx) => ({
+    boardIndex: idx + 1,
+    zone: b.zone,
+    materialId: b.materialId,
+    materialName: b.materialName,
+    boardLengthMm: b.boardLengthMm,
+    boardWidthMm: b.boardWidthMm,
+    thicknessMm: b.thicknessMm,
+    usedAreaRatio: b.usedAreaRatio,
+    wasteAreaRatio: b.wasteAreaRatio,
+    strips: [
+      {
+        stripIndex: 1,
+        usedLengthMm: b.boardLengthMm,
+        capacityMm: b.boardLengthMm,
+        items: b.pieces.map((p) => ({
+          code: p.code,
+          label: p.label,
+          lengthMm: p.rotated ? p.widthMm : p.lengthMm,
+          widthMm: p.rotated ? p.lengthMm : p.widthMm,
+        })),
+      },
+    ],
+  }));
 
-  const totalUsedArea = useNestingSync
-    ? nestingBoardsOverride.reduce(
-        (acc, b) => acc + b.pieces.reduce((pAcc, p) => pAcc + p.lengthMm * p.widthMm, 0),
-        0,
-      )
-    : visPack.usedAreaMm2 + frontPack.usedAreaMm2 + hidPack.usedAreaMm2;
-  const totalBoardArea = useNestingSync
-    ? nestingBoardsOverride.reduce((acc, b) => acc + b.boardLengthMm * b.boardWidthMm, 0)
-    : visPack.totalBoardAreaMm2 + frontPack.totalBoardAreaMm2 + hidPack.totalBoardAreaMm2;
+  const totalUsedArea = boards.reduce((acc, b) => acc + b.pieces.reduce((pAcc, p) => pAcc + p.lengthMm * p.widthMm, 0), 0);
+  const totalBoardArea = boards.reduce((acc, b) => acc + b.boardLengthMm * b.boardWidthMm, 0);
   const wastePercent = totalBoardArea > 0 ? Math.max(0, Math.round((1 - totalUsedArea / totalBoardArea) * 100)) : 0;
 
   const totalProjectEur = Math.round((totalWoodEur + cutServiceEur + edgeBandingEur + hardwareEur + finishEur) * 100) / 100;
@@ -1205,47 +1243,27 @@ export function computeHardwareBom(
   let trouserRacksCount = 0;
   let wallCleatRailsCount = 0;
   let antiTipBracketsCount = 0;
+  const slideLengths = new Set<number>();
 
   for (const mod of config.modules) {
-    const dims = getEffectiveModuleDims(mod, config);
     const ft = mod.exterior.frontType;
     const bays = mod.interior.verticalDividers + 1;
     woodScrews4x35Qty += mod.interior.verticalDividers * 6;
     dowels8x30Qty += mod.interior.verticalDividers * 4;
     shelfPegs5mmQty += mod.interior.shelvesCount * bays * 4;
 
-    if (ft === 'coffre') {
-      gasStrutPairs += 1;
-      hingeCount += 2;
-      woodScrews4x35Qty += 8;
-    } else if (ft === 'porte_gauche' || ft === 'porte_droite') {
-      hingeCount += dims.heightMm > 1000 ? 3 : 2;
-    } else if (ft === 'double_porte') {
-      hingeCount += dims.heightMm > 1000 ? 6 : 4;
-    } else if (ft === 'abattant') {
-      hingeCount += 2;
-      flapStaysPairs += 1;
-    } else if (ft === 'tiroirs_2') {
-      drawerSlidePairs += 2;
-      woodScrews4x35Qty += 16;
-    } else if (ft === 'tiroirs_3') {
-      drawerSlidePairs += 3;
-      woodScrews4x35Qty += 24;
-    }
+    const hw = countModuleHardware(mod, config);
+    hingeCount += hw.hinges;
+    gasStrutPairs += hw.gasStrutPairs;
+    flapStaysPairs += hw.flapStayPairs;
+    drawerSlidePairs += hw.slidePairs;
+    handlesCount += hw.handles;
+    pushLatchesCount += hw.pushLatches;
+    wallCleatRailsCount += hw.wallRails;
+    antiTipBracketsCount += hw.antiTipBrackets;
+    if (hw.slidePairs > 0) slideLengths.add(hw.slideLengthMm);
+    woodScrews4x35Qty += (ft === 'coffre' ? 8 : 0) + hw.slidePairs * 8;
 
-    if (ft !== 'niche') {
-      const mobileFaces = ft === 'double_porte' ? 2 : ft === 'tiroirs_3' ? 3 : ft === 'tiroirs_2' ? 2 : 1;
-      if (mod.exterior.handleStyle === 'push_open') {
-        pushLatchesCount += mobileFaces;
-      } else {
-        handlesCount += mobileFaces;
-      }
-    }
-
-    if (mod.interior.innerDrawerTray) {
-      drawerSlidePairs += 1;
-      woodScrews4x35Qty += 8;
-    }
     if (mod.interior.ledStrip) {
       ledKitsCount += 1;
     }
@@ -1254,11 +1272,6 @@ export function computeHardwareBom(
     }
     if (mod.interior.trouserRack) {
       trouserRacksCount += 1;
-    }
-    if (mod.level === 'upper_wall') {
-      wallCleatRailsCount += 1;
-    } else if (mod.level === 'column' || dims.heightMm >= 1400) {
-      antiTipBracketsCount += 2;
     }
   }
 
@@ -1308,7 +1321,7 @@ export function computeHardwareBom(
     items.push({ id: 'hinges', label: 'Charnières invisibles Ø35 mm', spec: 'Embase cruciforme + amortisseur', qty: hingeCount, unit: 'pcs' });
   }
   if (drawerSlidePairs > 0) {
-    items.push({ id: 'slides', label: 'Coulisses tiroirs sortie totale', spec: `L. ${Math.max(250, config.defaultDepthMm - 50)} mm`, qty: drawerSlidePairs, unit: 'paires' });
+    items.push({ id: 'slides', label: 'Coulisses tiroirs sortie totale', spec: `L. ${[...slideLengths].sort((a, b) => a - b).join(' / ')} mm`, qty: drawerSlidePairs, unit: 'paires' });
   }
   if (gasStrutPairs > 0) {
     items.push({ id: 'struts', label: 'Vérins à gaz coffre relevable', spec: '80N – 100N amorti', qty: gasStrutPairs, unit: 'paires' });

@@ -96,7 +96,8 @@ export function cleanId(v: unknown, fallback: string, maxLen = 64): string {
   return /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v.slice(0, maxLen) : fallback;
 }
 
-const MATERIAL_IDS = Object.keys(MATERIALS_CATALOG) as MaterialId[];
+// Les fonds techniques (HDF) ne peuvent pas servir de matériau de face.
+const MATERIAL_IDS = (Object.keys(MATERIALS_CATALOG) as MaterialId[]).filter((id) => MATERIALS_CATALOG[id].selectable !== false);
 const SUPPLIER_IDS = Object.keys(SUPPLIERS_CATALOG) as SupplierId[];
 const HARDWARE_IDS = ['same_as_wood', ...Object.keys(HARDWARE_SUPPLIERS_CATALOG)] as HardwareSupplierId[];
 

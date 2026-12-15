@@ -7,7 +7,8 @@ export type MaterialId =
   | 'melamine_blanc'
   | 'laque_sauge'
   | 'laque_anthracite'
-  | 'osb_3';
+  | 'osb_3'
+  | 'hdf_3mm';
 
 export type FrontType =
   | 'coffre'
@@ -65,6 +66,13 @@ export interface MaterialSpec {
   defaultThicknessMm: number;
   /** Indicative reference price per m² in EUR (overridden by live supplier catalog) */
   basePricePerM2: number;
+  /**
+   * Coefficient de fluage k_def (Eurocode 5, classe de service 1) : sous charge permanente, la flèche
+   * finale vaut la flèche instantanée × (1 + k_def).
+   */
+  creepFactor: number;
+  /** false : matériau technique (fonds HDF, fonds de tiroir) non proposé pour les faces du meuble. */
+  selectable?: boolean;
 }
 
 export interface ModuleConstraints {
@@ -247,6 +255,8 @@ export interface PackedBoard {
 export interface StructuralCheck {
   moduleId: string;
   moduleName: string;
+  /** Élément le plus sollicité du module (plateau, couvercle, tablette). */
+  elementName?: string;
   spanMm: number;
   thicknessMm: number;
   loadKg: number;
