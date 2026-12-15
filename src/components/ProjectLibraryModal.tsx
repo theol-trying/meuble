@@ -495,6 +495,13 @@ export function ProjectLibraryModal({
                 </button>
               </div>
             )}
+            {shareUrl && (
+              <div className="text-[10px] text-zinc-500 dark:text-zinc-400" data-testid="share-url-validity">
+                {shareUrl.includes('?s=')
+                  ? 'Lien court, valable 6 mois.'
+                  : 'Lien autonome : le projet est contenu dans l’adresse elle-même, sans date limite.'}
+              </div>
+            )}
           </div>
 
           {/* Sauvegarde : export / import / autre appareil */}

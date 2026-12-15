@@ -493,6 +493,8 @@ export interface SharedProjectSnapshot {
   title: string;
   authorName: string;
   createdAtIso: string;
+  /** Lien court : date après laquelle le serveur l'efface (absente pour les liens autonomes #p=). */
+  expiresAtIso?: string;
   readOnly: true;
   config: FurnitureConfig;
   roomContext?: RoomContextConfig;

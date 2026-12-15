@@ -6,8 +6,22 @@ import { cleanText, normalizeConfig, normalizeRoomContext, normalizeSavedProject
 import type { SavedProject, SharedProjectSnapshot } from '../core/types.ts';
 import type { KvStore } from './storage.ts';
 
+// Plafonds : un projet réel pèse 2 à 3 Ko (environ 30 Ko au maximum autorisé par la validation).
+// Ils bornent la place que ce site peut prendre dans une base partagée avec d'autres applications,
+// même si quelqu'un tente de la remplir volontairement.
 export const MAX_PROJECTS_PER_WORKSPACE = 300;
-export const MAX_PROJECT_BYTES = 200_000;
+export const MAX_PROJECT_BYTES = 64_000;
+/** Taille maximale d'un espace (tous ses projets). */
+export const MAX_WORKSPACE_BYTES = 1_000_000;
+/** Place totale de tous les espaces réunis. */
+export const MAX_TOTAL_WORKSPACE_BYTES = 20_000_000;
+/** Durée de vie d'un lien de partage court. */
+export const SHARE_TTL_DAYS = 180;
+/** Volume de nouveaux partages accepté par jour (au-delà, le navigateur crée un lien autonome). */
+export const MAX_SHARE_BYTES_PER_DAY = 100_000;
+
+const USAGE_KEY = 'usage:workspaces:bytes';
+const DAY_SECONDS = 86_400;
 
 export class ApiError extends Error {
   status: number;
@@ -78,7 +92,8 @@ export async function upsertWorkspaceProject(
     throw new ApiError(413, 'Projet trop volumineux');
   }
 
-  const record = (await loadWorkspace(store, workspaceId, key)) ?? {
+  const stored = await loadWorkspace(store, workspaceId, key);
+  const record = stored ?? {
     keyHash: hashKey(key),
     createdAtIso: new Date().toISOString(),
     projects: {},
@@ -91,9 +106,41 @@ export async function upsertWorkspaceProject(
   if (existing && existing.updatedAtIso > project.updatedAtIso) {
     return existing;
   }
+  const previousBytes = stored ? byteSize(stored) : 0;
   record.projects[project.id] = project;
-  await store.set(`ws:${workspaceId}`, record);
+  const nextBytes = byteSize(record);
+  if (nextBytes > MAX_WORKSPACE_BYTES && nextBytes > previousBytes) {
+    throw new ApiError(413, 'Espace plein sur le serveur : supprimez d’anciens projets (ils restent exportables)');
+  }
+  await saveWorkspace(store, workspaceId, record, nextBytes - previousBytes);
   return project;
+}
+
+function byteSize(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value), 'utf8');
+}
+
+/**
+ * Enregistre un espace en tenant le compte de la place occupée par tous les espaces : une
+ * croissance qui dépasserait le plafond global est refusée (507) avant toute écriture.
+ */
+async function saveWorkspace(store: KvStore, workspaceId: string, record: WorkspaceRecord, deltaBytes: number) {
+  if (deltaBytes > 0) {
+    const total = await store.incrBy(USAGE_KEY, deltaBytes);
+    if (total > MAX_TOTAL_WORKSPACE_BYTES) {
+      await store.incrBy(USAGE_KEY, -deltaBytes);
+      throw new ApiError(507, 'Stockage du serveur plein : vos projets restent enregistrés dans ce navigateur');
+    }
+    try {
+      await store.set(`ws:${workspaceId}`, record);
+    } catch (err) {
+      await store.incrBy(USAGE_KEY, -deltaBytes).catch(() => undefined);
+      throw err;
+    }
+    return;
+  }
+  await store.set(`ws:${workspaceId}`, record);
+  if (deltaBytes < 0) await store.incrBy(USAGE_KEY, deltaBytes);
 }
 
 export async function deleteWorkspaceProject(
@@ -104,8 +151,9 @@ export async function deleteWorkspaceProject(
 ): Promise<boolean> {
   const record = await loadWorkspace(store, workspaceId, key);
   if (!record || !record.projects[projectId]) return false;
+  const previousBytes = byteSize(record);
   delete record.projects[projectId];
-  await store.set(`ws:${workspaceId}`, record);
+  await saveWorkspace(store, workspaceId, record, byteSize(record) - previousBytes);
   return true;
 }
 
@@ -113,21 +161,37 @@ export async function createShare(store: KvStore, body: unknown): Promise<Shared
   const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
   const config = normalizeConfig(b.config);
   if (!config) throw new ApiError(400, 'Configuration à partager invalide');
+  const now = new Date();
   const snapshot: SharedProjectSnapshot = {
     shareId: randomBytes(9).toString('base64url'),
     title: cleanText(b.title, config.projectName, 100),
     authorName: cleanText(b.authorName, 'Atelier Modul’3D', 60),
-    createdAtIso: new Date().toISOString(),
+    createdAtIso: now.toISOString(),
+    expiresAtIso: new Date(now.getTime() + SHARE_TTL_DAYS * DAY_SECONDS * 1000).toISOString(),
     readOnly: true,
     config,
     roomContext: b.roomContext === undefined ? undefined : withoutRoomPhoto(normalizeRoomContext(b.roomContext)),
   };
-  if (JSON.stringify(snapshot).length > MAX_PROJECT_BYTES) throw new ApiError(413, 'Projet trop volumineux');
-  await store.set(`share:${snapshot.shareId}`, snapshot);
+  const size = byteSize(snapshot);
+  if (size > MAX_PROJECT_BYTES) throw new ApiError(413, 'Projet trop volumineux');
+  // Volume quotidien borné : au-delà, le navigateur bascule sur un lien autonome (#p=).
+  const quotaKey = `quota:shares:${snapshot.createdAtIso.slice(0, 10)}`;
+  const usedToday = await store.incrBy(quotaKey, size, 2 * DAY_SECONDS);
+  if (usedToday > MAX_SHARE_BYTES_PER_DAY) {
+    await store.incrBy(quotaKey, -size);
+    throw new ApiError(429, 'Trop de liens courts créés aujourd’hui');
+  }
+  await store.set(`share:${snapshot.shareId}`, snapshot, SHARE_TTL_DAYS * DAY_SECONDS);
   return snapshot;
 }
 
 export async function getShare(store: KvStore, shareId: string): Promise<SharedProjectSnapshot | null> {
   if (!SHARE_ID_RE.test(shareId)) return null;
-  return store.get<SharedProjectSnapshot>(`share:${shareId}`);
+  const snapshot = await store.get<SharedProjectSnapshot>(`share:${shareId}`);
+  // Redis efface seul les partages expirés ; les autres moteurs le font ici, à la lecture.
+  if (snapshot?.expiresAtIso && snapshot.expiresAtIso <= new Date().toISOString()) {
+    await store.del(`share:${shareId}`);
+    return null;
+  }
+  return snapshot;
 }

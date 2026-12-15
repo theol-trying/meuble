@@ -5,6 +5,8 @@
 //      disque est effacé à chaque redémarrage : il est donc déclaré NON durable et le navigateur ne s'y fie pas.
 // Aucun repli silencieux : si le moteur configuré échoue, l'erreur remonte (HTTP 503) au lieu de
 // basculer en douce sur un autre stockage.
+// Toutes les clés sont préfixées (« meuble: » par défaut, variable KV_PREFIX) : la base peut être
+// partagée avec d'autres applications sans qu'aucune ne lise ou n'écrase les données d'une autre.
 import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
@@ -15,9 +17,17 @@ export interface KvStore {
   readonly mode: StorageMode;
   readonly durable: boolean;
   get<T>(key: string): Promise<T | null>;
-  set(key: string, value: unknown): Promise<void>;
+  /**
+   * `ttlSeconds` : effacement automatique par Redis (Upstash). Les autres moteurs gardent la valeur ;
+   * l'application vérifie elle-même les dates d'expiration qu'elle enregistre.
+   */
+  set(key: string, value: unknown, ttlSeconds?: number): Promise<void>;
   del(key: string): Promise<void>;
+  /** Ajoute `amount` (entier, éventuellement négatif) à un compteur et renvoie sa nouvelle valeur, atomiquement. */
+  incrBy(key: string, amount: number, ttlSeconds?: number): Promise<number>;
 }
+
+export const DEFAULT_KEY_PREFIX = 'meuble:';
 
 export class StorageUnavailableError extends Error {
   constructor(message: string) {
@@ -53,11 +63,18 @@ function createUpstashStore(url: string, token: string): KvStore {
       const raw = await command(['GET', key]);
       return typeof raw === 'string' ? (JSON.parse(raw) as T) : null;
     },
-    async set(key, value) {
-      await command(['SET', key, JSON.stringify(value)]);
+    async set(key, value, ttlSeconds) {
+      const args: unknown[] = ['SET', key, JSON.stringify(value)];
+      if (ttlSeconds && ttlSeconds > 0) args.push('EX', String(Math.ceil(ttlSeconds)));
+      await command(args);
     },
     async del(key) {
       await command(['DEL', key]);
+    },
+    async incrBy(key, amount, ttlSeconds) {
+      const result = Number(await command(['INCRBY', key, String(Math.trunc(amount))]));
+      if (ttlSeconds && ttlSeconds > 0) await command(['EXPIRE', key, String(Math.ceil(ttlSeconds))]);
+      return result;
     },
   };
 }
@@ -116,6 +133,17 @@ function createPostgresStore(connectionString: string): KvStore {
       run(async () => {
         await pool.query('DELETE FROM atelier_kv WHERE key = $1', [key]);
       }),
+    incrBy: (key, amount) =>
+      run(async () => {
+        const res = await pool.query(
+          `INSERT INTO atelier_kv (key, value, updated_at) VALUES ($1, to_jsonb($2::bigint), NOW())
+           ON CONFLICT (key) DO UPDATE
+             SET value = to_jsonb(COALESCE((atelier_kv.value #>> '{}')::bigint, 0) + $2::bigint), updated_at = NOW()
+           RETURNING (value #>> '{}')::bigint AS n`,
+          [key, Math.trunc(amount)],
+        );
+        return Number(res.rows[0]?.n ?? 0);
+      }),
   };
 }
 
@@ -155,11 +183,36 @@ function createFileStore(filePath: string, durable: boolean): KvStore {
       delete load()[key];
       persist();
     },
+    async incrBy(key, amount) {
+      const data = load();
+      const next = (Number(data[key]) || 0) + Math.trunc(amount);
+      data[key] = next;
+      persist();
+      return next;
+    },
+  };
+}
+
+/** Préfixe toutes les clés : plusieurs applications peuvent partager une même base sans se gêner. */
+export function withKeyPrefix(store: KvStore, prefix: string): KvStore {
+  if (!prefix) return store;
+  return {
+    mode: store.mode,
+    durable: store.durable,
+    get: <T>(key: string) => store.get<T>(prefix + key),
+    set: (key, value, ttlSeconds) => store.set(prefix + key, value, ttlSeconds),
+    del: (key) => store.del(prefix + key),
+    incrBy: (key, amount, ttlSeconds) => store.incrBy(prefix + key, amount, ttlSeconds),
   };
 }
 
 /** Choisit le moteur d'après l'environnement (appelé une fois au démarrage). */
 export function createStore(env: NodeJS.ProcessEnv = process.env): KvStore {
+  const prefix = env.KV_PREFIX?.trim() || DEFAULT_KEY_PREFIX;
+  return withKeyPrefix(createEngine(env), prefix);
+}
+
+function createEngine(env: NodeJS.ProcessEnv): KvStore {
   const upstashUrl = env.UPSTASH_REDIS_REST_URL?.trim();
   const upstashToken = env.UPSTASH_REDIS_REST_TOKEN?.trim();
   if (upstashUrl && upstashToken) return createUpstashStore(upstashUrl, upstashToken);
@@ -185,6 +238,11 @@ export function createMemoryStore(durable = true): KvStore {
     },
     async del(key) {
       map.delete(key);
+    },
+    async incrBy(key, amount) {
+      const next = (Number(map.get(key) ?? 0) || 0) + Math.trunc(amount);
+      map.set(key, JSON.stringify(next));
+      return next;
     },
   };
 }

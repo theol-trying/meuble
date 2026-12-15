@@ -44,6 +44,17 @@ Choisi automatiquement selon les variables d'environnement :
 2. `DATABASE_URL` → PostgreSQL (table `atelier_kv`, durable) ;
 3. sinon fichier JSON local `data/atelier-kv.json` (`DATA_FILE` pour le changer) : **non durable** sur Render gratuit (disque effacé à chaque redémarrage), la sauvegarde serveur et les liens courts sont alors désactivés. `DATA_FILE_DURABLE=1` le déclare durable (disque persistant).
 
+**Base partagée avec d'autres sites.** Toutes les clés commencent par `meuble:` (variable `KV_PREFIX` pour en changer) et le serveur n'exécute que `GET`, `SET`, `DEL`, `INCRBY` et `EXPIRE` sur ses propres clés : jamais de commande globale. Une même base Upstash peut donc servir à plusieurs applications. La place prise par ce site est bornée, même en cas d'abus :
+
+| Limite | Valeur |
+|---|---|
+| Projet | 64 Ko (un projet réel pèse 2 à 3 Ko) |
+| Espace (tous ses projets) | 1 Mo, 300 projets |
+| Tous les espaces réunis | 20 Mo (au-delà : HTTP 507, les projets restent dans le navigateur) |
+| Liens courts | 100 Ko de nouveaux partages par jour (au-delà : lien autonome `#p=`), effacés après 180 jours |
+
+Laissez l'option *Eviction* désactivée sur la base Upstash : sinon Redis effacerait des données pour faire de la place.
+
 ## Lancement local
 
 Node 22.18 ou plus récent (le serveur exécute directement le TypeScript).
