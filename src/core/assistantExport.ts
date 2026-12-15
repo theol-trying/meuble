@@ -1,0 +1,99 @@
+import type { CostBreakdown, CutPiece, FurnitureConfig } from './types.ts';
+
+export type OrderAssistantTarget = 'ilicut' | 'tosize' | 'boutique_bois' | 'gsb_counter';
+
+export function formatForIlicut(cutList: CutPiece[], config: FurnitureConfig): string {
+  const header = 'Nom;Longueur (mm);Largeur (mm);Epaisseur (mm);Quantite;Materiau;Chants';
+  const edgeLabel =
+    config.edgeBanding === 'brut'
+      ? 'Aucun'
+      : config.edgeBanding === 'placage_bois'
+        ? 'Placage bois 1mm'
+        : 'ABS assorti';
+  const rows = cutList.map(
+    (p) =>
+      `${p.code} ${p.partName};${p.lengthMm};${p.widthMm};${p.thicknessMm};${p.qty};${p.materialName};${p.edgeBandingMeters > 0 ? edgeLabel : 'Aucun'}`,
+  );
+  return [header, ...rows].join('\n');
+}
+
+export function formatForTosize(cutList: CutPiece[], config: FurnitureConfig): string {
+  const header = 'Désignation\tLongueur (mm)\tLargeur (mm)\tÉpaisseur (mm)\tQuantité\tMatériau\tFinition chants';
+  const rows = cutList.map((p) => {
+    const edge =
+      p.edgeBandingMeters > 0
+        ? config.edgeBanding === 'brut'
+          ? 'Brut (chanfrein léger)'
+          : 'Chant avant plaqué'
+        : 'Brut';
+    return `${p.code} - ${p.partName}\t${p.lengthMm}\t${p.widthMm}\t${p.thicknessMm}\t${p.qty}\t${p.materialName}\t${edge}`;
+  });
+  return [header, ...rows].join('\n');
+}
+
+export function formatForBoutiqueDuBois(cutList: CutPiece[], config: FurnitureConfig): string {
+  const header = 'Code | Panneau | Essence / Support | Dimensions L × l × ép (mm) | Qté | Chants';
+  const rows = cutList.map(
+    (p) =>
+      `${p.code} | ${p.partName} | ${p.materialName} | ${p.lengthMm} × ${p.widthMm} × ${p.thicknessMm} | ${p.qty} | ${
+        p.edgeBandingMeters > 0 ? `${p.edgeBandingMeters.toFixed(1)} ml (${config.edgeBanding})` : 'Brut'
+      }`,
+  );
+  return [header, ...rows].join('\n');
+}
+
+export function formatForGsbCounterHtml(
+  config: FurnitureConfig,
+  cutList: CutPiece[],
+  cost: CostBreakdown,
+  supplierName: string,
+): string {
+  const totalPieces = cutList.reduce((acc, p) => acc + p.qty, 0);
+  const rowsHtml = cutList
+    .map(
+      (p) => `
+      <tr>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;font-weight:bold;">${p.code}</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;">${p.partName}<br/><small style="color:#71717a;">${p.moduleName}</small></td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;">${p.materialName} (${p.thicknessMm} mm)</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;">${p.lengthMm} × ${p.widthMm} mm</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;text-align:center;font-weight:bold;">${p.qty}</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;text-align:center;">[ &nbsp; ]</td>
+      </tr>`,
+    )
+    .join('');
+
+  return `<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<title>Bon de découpe — ${config.projectName}</title>
+</head>
+<body style="font-family:sans-serif;color:#18181b;padding:24px;max-width:920px;margin:0 auto;">
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #18181b;padding-bottom:12px;margin-bottom:16px;">
+    <div>
+      <h1 style="margin:0;font-size:20px;">BON DE DÉCOUPE ATELIER — COMPTOIR ${supplierName.toUpperCase()}</h1>
+      <p style="margin:4px 0 0;color:#52525b;font-size:13px;">Projet : <strong>${config.projectName}</strong> · Trait de scie : ${config.sawKerfMm} mm · Chants : ${config.edgeBanding}</p>
+    </div>
+    <div style="text-align:right;font-size:12px;">
+      <div><strong>${cost.boardsCount} panneaux</strong> estimés · <strong>${totalPieces} pièces</strong></div>
+      <div>Estimation matière + coupe : <strong>${(cost.totalWoodEur + cost.cutServiceEur).toFixed(2)} € TTC</strong></div>
+    </div>
+  </div>
+  <table style="width:100%;border-collapse:collapse;font-size:12px;">
+    <thead>
+      <tr style="background:#f4f4f5;">
+        <th style="padding:7px 8px;border:1px solid #d4d4d8;text-align:left;">Repère</th>
+        <th style="padding:7px 8px;border:1px solid #d4d4d8;text-align:left;">Pièce / Module</th>
+        <th style="padding:7px 8px;border:1px solid #d4d4d8;text-align:left;">Panneau & Ép.</th>
+        <th style="padding:7px 8px;border:1px solid #d4d4d8;text-align:left;">Côtes (L × l)</th>
+        <th style="padding:7px 8px;border:1px solid #d4d4d8;text-align:center;">Qté</th>
+        <th style="padding:7px 8px;border:1px solid #d4d4d8;text-align:center;">Vérif.</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <p style="margin-top:14px;font-size:11px;color:#52525b;">Note au scieur : respecter le fil du bois sur la dimension « L » pour les joues et façades visibles. Vérifier le sens de placage des chants.</p>
+</body>
+</html>`;
+}

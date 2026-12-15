@@ -1,9 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, FolderOpen, Lock, Printer, RotateCcw, User } from 'lucide-react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Copy,
+  FolderOpen,
+  Lock,
+  Moon,
+  Printer,
+  Redo2,
+  RotateCcw,
+  Sun,
+  Undo2,
+  User,
+} from 'lucide-react';
 import { CutlistAndNoticeSection } from './components/CutlistAndNoticeSection';
 import { DimensionsTab } from './components/DimensionsTab';
 import { DrillingTemplatesSection } from './components/DrillingTemplatesSection';
+import { InteractiveNestingBoard } from './components/InteractiveNestingBoard';
 import { MaterialsStylesTab } from './components/MaterialsStylesTab';
+import { OrderAssistantSection } from './components/OrderAssistantSection';
 import { ProjectLibraryModal } from './components/ProjectLibraryModal';
 import { RoomAndArBar } from './components/RoomAndArBar';
 import {
@@ -11,6 +25,7 @@ import {
   type HardwareComparisonRow,
   type SupplierComparisonRow,
 } from './components/SuppliersAndCuttingSection';
+import { VariantComparatorModal } from './components/VariantComparatorModal';
 import {
   buildCutList,
   calculateProjectCost,
@@ -21,6 +36,7 @@ import {
   validateConstraints,
 } from './core/engine';
 import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './core/materials';
+import { computeInteractiveNesting } from './core/nesting';
 import { STARTER_PROJECT_PRESETS } from './core/presets';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './core/roomCollision';
 import type {
@@ -39,12 +55,19 @@ import type {
   SupplierProfile,
 } from './core/types';
 import { triggerBlobDownload } from './three/exporters';
-import { FurnitureScene, type SceneExportHandlers } from './three/FurnitureScene';
+import type { SceneExportHandlers } from './three/FurnitureScene';
+
+const FurnitureScene = lazy(() =>
+  import('./three/FurnitureScene').then((m) => ({ default: m.FurnitureScene })),
+);
 
 const STORAGE_KEY = 'atelier_modul_3d_config_v1';
 const PROFILES_KEY = 'atelier_modul_3d_profiles_v1';
 const ACTIVE_PROFILE_KEY = 'atelier_modul_3d_active_profile_v1';
 const PROJECTS_LOCAL_KEY = 'atelier_modul_3d_projects_v1';
+const DARK_MODE_KEY = 'atelier_modul_3d_dark_v1';
+
+type WorkspaceTab = 'studio' | 'suppliers' | 'nesting' | 'docs';
 
 const DEFAULT_PROFILES: AtelierUserProfile[] = [
   {
@@ -107,9 +130,41 @@ export default function App() {
     return fallback;
   });
 
+  // Undo / Redo stacks
+  const [history, setHistory] = useState<{ past: FurnitureConfig[]; future: FurnitureConfig[] }>({
+    past: [],
+    future: [],
+  });
+
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('studio');
   const [selectedModuleId, setSelectedModuleId] = useState<string>(() => config.modules[0]?.id ?? 'mod-1');
   const [activeTab, setActiveTab] = useState<'dimensions' | 'styles'>('dimensions');
   const [showDimensions, setShowDimensions] = useState<boolean>(true);
+  const [is3dFullscreen, setIs3dFullscreen] = useState<boolean>(false);
+
+  // Dark / Atelier Theme
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(DARK_MODE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem(DARK_MODE_KEY, darkMode ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [darkMode]);
+
+  // Variant comparator modal
+  const [comparatorOpen, setComparatorOpen] = useState<boolean>(false);
+
+  // Storage mode from /api/health
+  const [storageMode, setStorageMode] = useState<'postgres' | 'json'>('json');
 
   // Room interior & AR 1:1
   const [roomContext, setRoomContext] = useState<RoomContextConfig>(() => createDefaultRoomContext());
@@ -217,12 +272,33 @@ export default function App() {
     }
   }, [savedProjects]);
 
-  // Clean up object URL for USDZ quick-look link
   useEffect(() => {
     return () => {
       if (usdzUrl) URL.revokeObjectURL(usdzUrl);
     };
   }, [usdzUrl]);
+
+  // Fetch /api/health & /api/profiles on mount
+  useEffect(() => {
+    const initMeta = async () => {
+      try {
+        const [healthRes, profRes] = await Promise.all([fetch('/api/health'), fetch('/api/profiles')]);
+        if (healthRes.ok) {
+          const h = (await healthRes.json()) as { storage?: 'postgres' | 'json' };
+          if (h.storage === 'postgres' || h.storage === 'json') setStorageMode(h.storage);
+        }
+        if (profRes.ok) {
+          const p = (await profRes.json()) as { profiles?: AtelierUserProfile[] };
+          if (Array.isArray(p.profiles) && p.profiles.length > 0) {
+            setProfiles(p.profiles);
+          }
+        }
+      } catch {
+        // offline fallback
+      }
+    };
+    void initMeta();
+  }, []);
 
   // Load shared link snapshot (?share= & ?d= fallback)
   useEffect(() => {
@@ -371,6 +447,79 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [queueJob, fetchSupplierPrices]);
 
+  // History-aware config updater
+  const safeChangeConfig = useCallback(
+    (updater: (prev: FurnitureConfig) => FurnitureConfig) => {
+      if (isReadOnlyShare) return;
+      setConfig((prev) => {
+        const next = updater(prev);
+        if (next === prev) return prev;
+        setHistory((h) => ({
+          past: [...h.past.slice(-39), structuredClone(prev)],
+          future: [],
+        }));
+        return next;
+      });
+    },
+    [isReadOnlyShare],
+  );
+
+  const handleUndo = useCallback(() => {
+    if (isReadOnlyShare) return;
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      const nextPast = h.past.slice(0, -1);
+      setConfig((curr) => {
+        setHistory((h2) => ({
+          past: nextPast,
+          future: [structuredClone(curr), ...h2.future.slice(0, 39)],
+        }));
+        return previous;
+      });
+      return { past: nextPast, future: h.future };
+    });
+  }, [isReadOnlyShare]);
+
+  const handleRedo = useCallback(() => {
+    if (isReadOnlyShare) return;
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      const nextFuture = h.future.slice(1);
+      setConfig((curr) => {
+        setHistory((h2) => ({
+          past: [...h2.past.slice(-39), structuredClone(curr)],
+          future: nextFuture,
+        }));
+        return next;
+      });
+      return { past: h.past, future: nextFuture };
+    });
+  }, [isReadOnlyShare]);
+
+  // Keyboard Undo / Redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isReadOnlyShare) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const isMod = e.metaKey || e.ctrlKey;
+      if (!isMod) return;
+
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo, isReadOnlyShare]);
+
   const handleChangePostalCode = (nextCp: string) => {
     setPostalCode(nextCp);
     const digits = nextCp.replace(/\D/g, '');
@@ -381,9 +530,7 @@ export default function App() {
 
   const handleSelectLocalStore = (store: LocalStoreProfile) => {
     setSelectedStoreId(store.storeId);
-    if (!isReadOnlyShare) {
-      setConfig((prev) => ({ ...prev, selectedSupplier: store.supplierId }));
-    }
+    safeChangeConfig((prev) => ({ ...prev, selectedSupplier: store.supplierId }));
   };
 
   const handleQueueRefresh = async () => {
@@ -436,14 +583,6 @@ export default function App() {
     }
   };
 
-  const safeChangeConfig = useCallback(
-    (updater: (prev: FurnitureConfig) => FurnitureConfig) => {
-      if (isReadOnlyShare) return;
-      setConfig(updater);
-    },
-    [isReadOnlyShare],
-  );
-
   const safeChangeRoomContext = useCallback(
     (updater: (prev: RoomContextConfig) => RoomContextConfig) => {
       if (isReadOnlyShare) return;
@@ -466,15 +605,29 @@ export default function App() {
       ? hardwareSuppliers[config.selectedHardwareSupplier]?.tariff
       : undefined;
 
+  // Live CNC Nesting Layout -> Directly drives activeCost board counts (Price <-> CNC sync)
+  const nestingBoards = useMemo(
+    () =>
+      computeInteractiveNesting(config, cutList, activeSupplier, {
+        grainLockByZone,
+        overrides: nestingOverrides,
+      }),
+    [config, cutList, activeSupplier, grainLockByZone, nestingOverrides],
+  );
+
   const activeCost = useMemo(
-    () => calculateProjectCost(config, cutList, activeSupplier, activeHardwareOverride),
-    [config, cutList, activeSupplier, activeHardwareOverride],
+    () => calculateProjectCost(config, cutList, activeSupplier, activeHardwareOverride, nestingBoards),
+    [config, cutList, activeSupplier, activeHardwareOverride, nestingBoards],
   );
 
   const comparisons = useMemo<SupplierComparisonRow[]>(() => {
     const rows = (Object.keys(suppliers) as SupplierId[]).map((id) => {
       const sup = suppliers[id];
-      const c = calculateProjectCost(config, cutList, sup, activeHardwareOverride);
+      const supBoards = computeInteractiveNesting(config, cutList, sup, {
+        grainLockByZone,
+        overrides: id === config.selectedSupplier ? nestingOverrides : {},
+      });
+      const c = calculateProjectCost(config, cutList, sup, activeHardwareOverride, supBoards);
       return {
         supplierId: id,
         supplierName: sup.name,
@@ -491,10 +644,10 @@ export default function App() {
       };
     });
     return rows.sort((a, b) => a.totalProjectEur - b.totalProjectEur);
-  }, [suppliers, config, cutList, activeHardwareOverride]);
+  }, [suppliers, config, cutList, activeHardwareOverride, grainLockByZone, nestingOverrides]);
 
   const hardwareComparisons = useMemo<HardwareComparisonRow[]>(() => {
-    const sameCost = calculateProjectCost(config, cutList, activeSupplier, activeSupplier.hardware);
+    const sameCost = calculateProjectCost(config, cutList, activeSupplier, activeSupplier.hardware, nestingBoards);
     const rows: HardwareComparisonRow[] = [
       {
         hardwareSupplierId: 'same_as_wood',
@@ -509,7 +662,7 @@ export default function App() {
     ];
     for (const hwId of Object.keys(hardwareSuppliers) as Array<Exclude<HardwareSupplierId, 'same_as_wood'>>) {
       const hw = hardwareSuppliers[hwId];
-      const c = calculateProjectCost(config, cutList, activeSupplier, hw.tariff);
+      const c = calculateProjectCost(config, cutList, activeSupplier, hw.tariff, nestingBoards);
       rows.push({
         hardwareSupplierId: hwId,
         name: hw.name,
@@ -522,7 +675,7 @@ export default function App() {
       });
     }
     return rows;
-  }, [config, cutList, activeSupplier, hardwareSuppliers]);
+  }, [config, cutList, activeSupplier, hardwareSuppliers, nestingBoards]);
 
   const handleDistributeTotal = (targetTotalMm: number) => {
     safeChangeConfig((prev) => ({
@@ -670,7 +823,7 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname);
     }
     const cloned = structuredClone(proj.config);
-    setConfig(cloned);
+    safeChangeConfig(() => cloned);
     setSelectedModuleId(cloned.modules[0]?.id ?? 'mod-1');
     setNestingOverrides({});
     if (proj.roomContext) {
@@ -686,6 +839,22 @@ export default function App() {
       await fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch {
       // ignore offline
+    }
+  };
+
+  const handleCreateProfile = async (displayName: string, email: string) => {
+    const id = `user-${Date.now().toString(36)}`;
+    const nextProf: AtelierUserProfile = { id, displayName, email, roleLabel: 'Atelier' };
+    setProfiles((prev) => [...prev, nextProf]);
+    setActiveProfileId(id);
+    try {
+      await fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: nextProf }),
+      });
+    } catch {
+      // keep local
     }
   };
 
@@ -731,63 +900,144 @@ export default function App() {
 
   const totalActualW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
 
+  const WORKSPACE_TABS: Array<{ id: WorkspaceTab; label: string }> = [
+    { id: 'studio', label: 'Studio 3D' },
+    { id: 'suppliers', label: 'Tarifs & Stocks' },
+    { id: 'nesting', label: 'Calepinage CNC' },
+    { id: 'docs', label: 'Notice, Commande & Gabarits 1:1' },
+  ];
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F5F1] text-zinc-900">
-      {/* Clean 3-Zone Top Bar */}
-      <header className="bg-white border-b border-zinc-200 no-print">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <a
-            href="#studio-3d"
-            className="text-base sm:text-lg font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0"
-          >
-            Atelier Modul’3D
-          </a>
+    <div className="min-h-screen flex flex-col bg-[#F6F5F1] dark:bg-[#0E1013] text-zinc-900 dark:text-zinc-100">
+      {/* Clean Single-Row Editorial Top Bar */}
+      <header className="bg-white/95 dark:bg-zinc-900/95 backdrop-blur border-b border-zinc-200 dark:border-zinc-800 sticky top-0 z-30 no-print">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-6 min-w-0">
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('studio')}
+              className="text-base sm:text-lg font-bold tracking-tight text-zinc-950 dark:text-zinc-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Atelier Modul’3D
+            </button>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-zinc-600">
-            <a href="#studio-3d" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
-              Studio 3D
-            </a>
-            <a href="#tarifs-tiers" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
-              Tarifs &amp; Stocks
-            </a>
-            <a href="#debit-planches" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
-              Calepinage CNC
-            </a>
-            <a href="#notice-montage" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
-              Notice &amp; Débit
-            </a>
-            <a href="#section-gabarits-1-1" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
-              Gabarits 1:1
-            </a>
-          </nav>
+            <nav className="hidden lg:flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl" aria-label="Espaces de travail">
+              {WORKSPACE_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  data-testid={`nav-tab-${t.id}`}
+                  onClick={() => setWorkspaceTab(t.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    workspaceTab === t.id
+                      ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-amber-400 shadow-2xs'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </nav>
+          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Undo / Redo */}
+            <div className="hidden sm:flex items-center border border-zinc-200 dark:border-zinc-700 rounded-lg overflow-hidden bg-zinc-50 dark:bg-zinc-800">
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={history.past.length === 0 || isReadOnlyShare}
+                data-testid="btn-undo"
+                aria-label="Annuler (Ctrl+Z)"
+                title="Annuler (Ctrl+Z)"
+                className="p-2 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 disabled:opacity-35 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-700" />
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={history.future.length === 0 || isReadOnlyShare}
+                data-testid="btn-redo"
+                aria-label="Rétablir (Ctrl+Y)"
+                title="Rétablir (Ctrl+Y)"
+                className="p-2 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-700 disabled:opacity-35 cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Comparator */}
+            <button
+              type="button"
+              onClick={() => setComparatorOpen(true)}
+              data-testid="btn-open-comparator"
+              title="Comparateur côte à côte"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span className="hidden md:inline">Comparer</span>
+            </button>
+
+            {/* Dark / Atelier Mode Toggle */}
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              data-testid="btn-toggle-dark"
+              aria-label={darkMode ? 'Passer au thème clair' : 'Passer au thème Atelier sombre'}
+              title={darkMode ? 'Thème clair' : 'Thème Atelier sombre'}
+              className="p-2 text-zinc-700 dark:text-amber-300 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            {/* Library */}
             <button
               type="button"
               onClick={() => setLibraryOpen(true)}
               data-testid="btn-open-library"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-800 bg-zinc-100 border border-zinc-200 rounded-lg hover:bg-zinc-200 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold text-zinc-800 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <User className="w-3.5 h-3.5 text-zinc-600 hidden sm:inline" />
+              <User className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-300 hidden sm:inline" />
               <FolderOpen className="w-3.5 h-3.5 sm:hidden" />
-              <span className="hidden sm:inline">{activeProfile.displayName}</span>
-              <span className="px-1.5 py-0.5 text-[10px] font-mono bg-white border border-zinc-300 rounded">
+              <span className="hidden md:inline">{activeProfile.displayName}</span>
+              <span className="px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded">
                 {savedProjects.length}
               </span>
             </button>
 
+            {/* Print */}
             <button
               type="button"
               onClick={() => {
                 delete document.body.dataset.printMode;
                 window.print();
               }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-zinc-900 rounded-lg hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-zinc-900 dark:bg-amber-600 rounded-lg hover:opacity-90 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Exporter PDF</span>
+              <span className="hidden sm:inline">PDF</span>
             </button>
           </div>
+        </div>
+
+        {/* Mobile / Tablet Primary Workspace Tabs */}
+        <div className="lg:hidden border-t border-zinc-200 dark:border-zinc-800 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+          {WORKSPACE_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setWorkspaceTab(t.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                workspaceTab === t.id
+                  ? 'bg-zinc-900 dark:bg-amber-600 text-white'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -795,11 +1045,11 @@ export default function App() {
       {sharedSnapshot && (
         <div
           data-testid="readonly-share-banner"
-          className="bg-amber-50 border-b border-amber-300 px-4 sm:px-6 lg:px-8 py-2.5 no-print"
+          className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-300 dark:border-amber-800 px-4 sm:px-6 lg:px-8 py-2.5 no-print"
         >
           <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-amber-950">
-              <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+            <div className="flex items-center gap-2 text-amber-950 dark:text-amber-200">
+              <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
               <span>
                 <strong>Mode lecture seule</strong> — Projet partagé : « {sharedSnapshot.title} » par{' '}
                 {sharedSnapshot.authorName}.
@@ -819,28 +1069,43 @@ export default function App() {
       )}
 
       <main className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 flex-1">
-        {/* Hero / Workbench Split: Unobstructed Isometric 3D Stage + Precision Configurator */}
-        <section id="studio-3d" className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-          {/* Left/Main 3D Stage (7 cols on xl) */}
-          <div className="xl:col-span-7 flex flex-col gap-4 min-h-[480px] xl:min-h-[680px]">
+        {/* TAB 1: Studio 3D & Configurator */}
+        <section
+          id="studio-3d"
+          className={workspaceTab === 'studio' ? 'grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch' : 'hidden print:block space-y-6'}
+        >
+          {/* Left/Main 3D Stage */}
+          <div
+            className={`${is3dFullscreen ? 'xl:col-span-12 min-h-[78vh]' : 'xl:col-span-7 min-h-[480px] xl:min-h-[680px]'} flex flex-col gap-4`}
+          >
             <div className="flex-1 flex flex-col">
-              <FurnitureScene
-                config={config}
-                selectedModuleId={selectedModuleId}
-                onSelectModule={setSelectedModuleId}
-                showDimensions={showDimensions}
-                onToggleDimensions={() => setShowDimensions((s) => !s)}
-                roomContext={roomContext}
-                onToggleRoom={() => setRoomContext((p) => ({ ...p, enabled: !p.enabled }))}
-                arPanelOpen={arPanelOpen}
-                onToggleArPanel={() => setArPanelOpen((o) => !o)}
-                onRegisterExportHandlers={(handlers) => {
-                  sceneExportHandlersRef.current = handlers;
-                }}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex-1 min-h-[460px] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center text-xs text-zinc-500">
+                    Chargement du moteur 3D atelier…
+                  </div>
+                }
+              >
+                <FurnitureScene
+                  config={config}
+                  selectedModuleId={selectedModuleId}
+                  onSelectModule={setSelectedModuleId}
+                  showDimensions={showDimensions}
+                  onToggleDimensions={() => setShowDimensions((s) => !s)}
+                  roomContext={roomContext}
+                  onToggleRoom={() => setRoomContext((p) => ({ ...p, enabled: !p.enabled }))}
+                  arPanelOpen={arPanelOpen}
+                  onToggleArPanel={() => setArPanelOpen((o) => !o)}
+                  darkMode={darkMode}
+                  isFullscreen={is3dFullscreen}
+                  onToggleFullscreen={() => setIs3dFullscreen((f) => !f)}
+                  onRegisterExportHandlers={(handlers) => {
+                    sceneExportHandlersRef.current = handlers;
+                  }}
+                />
+              </Suspense>
             </div>
 
-            {/* Room Interior & WebXR / GLB / USDZ Panel (cleanly beneath 3D canvas) */}
             <RoomAndArBar
               roomContext={roomContext}
               onChangeRoomContext={safeChangeRoomContext}
@@ -858,149 +1123,191 @@ export default function App() {
             />
 
             {/* KPI Summary Strip directly beneath 3D Viewport */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white border border-zinc-200 rounded-2xl p-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4">
               <div>
-                <div className="text-[11px] text-zinc-500">Encombrement exact</div>
-                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 mt-0.5">
-                  {totalActualW} × {config.defaultDepthMm} × {config.defaultHeightMm + (config.baseStyle === 'suspendu' ? 0 : config.baseHeightMm)} mm
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Encombrement ({config.layoutShape === 'l_shape' ? 'En L' : config.layoutShape === 'u_shape' ? 'En U' : 'Linéaire'})
+                </div>
+                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50 mt-0.5">
+                  {totalActualW} × {config.defaultDepthMm} ×{' '}
+                  {config.defaultHeightMm + (config.baseStyle === 'suspendu' ? 0 : config.baseHeightMm)} mm
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Estimation {activeSupplier.name}</div>
-                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 mt-0.5" data-testid="live-total-price">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Estimation {activeSupplier.name}</div>
+                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-amber-400 mt-0.5" data-testid="live-total-price">
                   {activeCost.totalProjectEur.toFixed(2)} € TTC
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Débit &amp; Chutes</div>
-                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 mt-0.5">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Débit CNC &amp; Chutes</div>
+                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50 mt-0.5">
                   {activeCost.boardsCount} panneau{activeCost.boardsCount > 1 ? 'x' : ''} · {activeCost.wastePercent}%
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Masse estimée</div>
-                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 mt-0.5">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Masse estimée</div>
+                <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50 mt-0.5">
                   {activeCost.estimatedWeightKg} kg
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Configurator Workbench (5 cols on xl) */}
-          <aside className="xl:col-span-5 bg-white border border-zinc-200 rounded-2xl p-3.5 sm:p-5 flex flex-col gap-5 no-print min-w-0">
-            <div className="flex items-center justify-between gap-2 sm:gap-3">
-              <div className="flex items-center gap-1 p-1 bg-zinc-100 rounded-lg flex-1 min-w-0">
+          {/* Right Configurator Workbench (collapsed when 3D fullscreen is active) */}
+          {!is3dFullscreen && (
+            <aside className="xl:col-span-5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 flex flex-col gap-4 no-print min-w-0">
+              <div className="flex items-center justify-between gap-2 sm:gap-3">
+                <div className="flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg flex-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('dimensions')}
+                    className={`flex-1 min-w-0 px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer truncate ${
+                      activeTab === 'dimensions'
+                        ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-amber-400 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    Dimensions &amp; Forme
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('styles')}
+                    className={`flex-1 min-w-0 px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer truncate ${
+                      activeTab === 'styles'
+                        ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-amber-400 shadow-xs'
+                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    Matériaux &amp; Styles
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setActiveTab('dimensions')}
-                  className={`flex-1 min-w-0 px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer truncate ${
-                    activeTab === 'dimensions'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
+                  disabled={isReadOnlyShare}
+                  onClick={() => {
+                    const fresh = createDefaultConfig();
+                    safeChangeConfig(() => fresh);
+                    setSelectedModuleId(fresh.modules[0].id);
+                    setNestingOverrides({});
+                  }}
+                  aria-label="Réinitialiser la configuration"
+                  title="Réinitialiser"
+                  className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
                 >
-                  Dimensions &amp; Contraintes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('styles')}
-                  className={`flex-1 min-w-0 px-2 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer truncate ${
-                    activeTab === 'styles'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
-                  Matériaux &amp; Styles
+                  <RotateCcw className="w-4 h-4" />
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={isReadOnlyShare}
-                onClick={() => {
-                  const fresh = createDefaultConfig();
-                  setConfig(fresh);
-                  setSelectedModuleId(fresh.modules[0].id);
-                  setNestingOverrides({});
-                }}
-                aria-label="Réinitialiser la configuration"
-                title="Réinitialiser"
-                className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className={`flex-1 ${isReadOnlyShare ? 'pointer-events-none opacity-75' : ''}`}>
-              {activeTab === 'dimensions' ? (
-                <DimensionsTab
-                  config={config}
-                  selectedModuleId={selectedModuleId}
-                  onSelectModule={setSelectedModuleId}
-                  onChangeConfig={safeChangeConfig}
-                  onDistributeTotal={handleDistributeTotal}
-                  structuralChecks={structuralChecks}
-                  violations={violations}
-                />
-              ) : (
-                <MaterialsStylesTab
-                  config={config}
-                  selectedModuleId={selectedModuleId}
-                  onSelectModule={setSelectedModuleId}
-                  onChangeConfig={safeChangeConfig}
-                />
-              )}
-            </div>
-          </aside>
+              <div className={`flex-1 ${isReadOnlyShare ? 'pointer-events-none opacity-75' : ''}`}>
+                {activeTab === 'dimensions' ? (
+                  <DimensionsTab
+                    config={config}
+                    selectedModuleId={selectedModuleId}
+                    onSelectModule={setSelectedModuleId}
+                    onChangeConfig={safeChangeConfig}
+                    onDistributeTotal={handleDistributeTotal}
+                    structuralChecks={structuralChecks}
+                    violations={violations}
+                  />
+                ) : (
+                  <MaterialsStylesTab
+                    config={config}
+                    selectedModuleId={selectedModuleId}
+                    onSelectModule={setSelectedModuleId}
+                    onChangeConfig={safeChangeConfig}
+                  />
+                )}
+              </div>
+            </aside>
+          )}
         </section>
 
-        {/* Third-Party Supplier Pricing, Local Depot Stocks & Interactive CNC Nesting */}
-        <SuppliersAndCuttingSection
-          config={config}
-          cutList={cutList}
-          cost={activeCost}
-          suppliers={suppliers}
-          hardwareSuppliers={hardwareSuppliers}
-          comparisons={comparisons}
-          hardwareComparisons={hardwareComparisons}
-          fetchedAtIso={fetchedAtIso}
-          probeNotes={probeNotes}
-          isRefreshing={isRefreshing}
-          postalCode={postalCode}
-          cityLabel={cityLabel}
-          localStores={localStores}
-          selectedStoreId={selectedStoreId}
-          queueJob={queueJob}
-          onChangePostalCode={handleChangePostalCode}
-          onSelectLocalStore={handleSelectLocalStore}
-          onQueueRefresh={() => void handleQueueRefresh()}
-          onImportCsvFeed={handleImportCsvFeed}
-          onSelectSupplier={(id) => safeChangeConfig((prev) => ({ ...prev, selectedSupplier: id }))}
-          onSelectHardwareSupplier={(id) =>
-            safeChangeConfig((prev) => ({ ...prev, selectedHardwareSupplier: id }))
-          }
-          onChangeKerf={(kerfMm) => safeChangeConfig((prev) => ({ ...prev, sawKerfMm: kerfMm }))}
-          onOverridePrice={handleOverridePrice}
-          grainLockByZone={grainLockByZone}
-          onToggleGrainLock={(zone) =>
-            setGrainLockByZone((prev) => ({ ...prev, [zone]: !prev[zone] }))
-          }
-          nestingOverrides={nestingOverrides}
-          onChangeNestingOverrides={setNestingOverrides}
-          readOnly={isReadOnlyShare}
-        />
+        {/* TAB 2: Suppliers & Local Stocks */}
+        <div className={workspaceTab === 'suppliers' ? 'block' : 'hidden print:block'}>
+          <SuppliersAndCuttingSection
+            config={config}
+            cost={activeCost}
+            suppliers={suppliers}
+            hardwareSuppliers={hardwareSuppliers}
+            comparisons={comparisons}
+            hardwareComparisons={hardwareComparisons}
+            fetchedAtIso={fetchedAtIso}
+            probeNotes={probeNotes}
+            isRefreshing={isRefreshing}
+            postalCode={postalCode}
+            cityLabel={cityLabel}
+            localStores={localStores}
+            selectedStoreId={selectedStoreId}
+            queueJob={queueJob}
+            onChangePostalCode={handleChangePostalCode}
+            onSelectLocalStore={handleSelectLocalStore}
+            onQueueRefresh={() => void handleQueueRefresh()}
+            onImportCsvFeed={handleImportCsvFeed}
+            onSelectSupplier={(id) => safeChangeConfig((prev) => ({ ...prev, selectedSupplier: id }))}
+            onSelectHardwareSupplier={(id) =>
+              safeChangeConfig((prev) => ({ ...prev, selectedHardwareSupplier: id }))
+            }
+            onChangeKerf={(kerfMm) => safeChangeConfig((prev) => ({ ...prev, sawKerfMm: kerfMm }))}
+            onOverridePrice={handleOverridePrice}
+            onOpenComparator={() => setComparatorOpen(true)}
+            readOnly={isReadOnlyShare}
+          />
+        </div>
 
-        {/* Cutlist Table & IKEA-style Illustrated Notice */}
-        <CutlistAndNoticeSection config={config} cutList={cutList} cost={activeCost} />
+        {/* TAB 3: Interactive CNC Nesting (Price <-> CNC Synced) */}
+        <div className={workspaceTab === 'nesting' ? 'block space-y-4' : 'hidden print:block space-y-4'}>
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 no-print">
+            <div>
+              <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                Synchronisation directe Calepinage ↔ Devis ({activeSupplier.name})
+              </div>
+              <div className="text-lg font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50" data-testid="cnc-live-total-price">
+                {activeCost.totalProjectEur.toFixed(2)} € TTC · {activeCost.boardsCount} panneau{activeCost.boardsCount > 1 ? 'x' : ''}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-zinc-600 dark:text-zinc-300 tabular-nums">
+              <span>Bois : {activeCost.totalWoodEur.toFixed(2)} €</span>
+              <span>Chutes : {activeCost.wastePercent} %</span>
+              <span>Coupes : {activeCost.totalCuts}</span>
+            </div>
+          </div>
 
-        {/* 1:1 Scale A4 Drilling Templates */}
-        <DrillingTemplatesSection config={config} />
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-6">
+            <InteractiveNestingBoard
+              config={config}
+              cutList={cutList}
+              supplier={activeSupplier}
+              boardsOverride={nestingBoards}
+              grainLockByZone={grainLockByZone}
+              onToggleGrainLock={(zone) =>
+                setGrainLockByZone((prev) => ({ ...prev, [zone]: !prev[zone] }))
+              }
+              overrides={nestingOverrides}
+              onChangeOverrides={setNestingOverrides}
+              readOnly={isReadOnlyShare}
+            />
+          </div>
+        </div>
+
+        {/* TAB 4: Notice, Order Assistant, Consumables & 1:1 Drilling Templates */}
+        <div className={workspaceTab === 'docs' ? 'block space-y-6' : 'hidden print:block space-y-6'}>
+          <OrderAssistantSection
+            config={config}
+            cutList={cutList}
+            cost={activeCost}
+            supplierName={activeSupplier.name}
+          />
+          <CutlistAndNoticeSection config={config} cutList={cutList} cost={activeCost} />
+          <DrillingTemplatesSection config={config} />
+        </div>
       </main>
 
-      <footer className="border-t border-zinc-200 bg-white py-5 px-4 sm:px-6 lg:px-8 text-xs text-zinc-500 no-print">
+      <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 py-5 px-4 sm:px-6 lg:px-8 text-xs text-zinc-500 dark:text-zinc-400 no-print">
         <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>Atelier Modul’3D — Configurateur paramétrique sur mesure au millimètre près</span>
-          <span>Prêt pour déploiement GitHub &amp; Render (Node.js + Express + Three.js)</span>
+          <span>Prêt pour déploiement GitHub &amp; Render ({storageMode === 'postgres' ? 'Render Postgres' : 'Node.js + Express + Three.js'})</span>
         </div>
       </footer>
 
@@ -1010,23 +1317,28 @@ export default function App() {
         profiles={profiles}
         activeProfile={activeProfile}
         onSwitchProfile={(id) => setActiveProfileId(id)}
-        onCreateProfile={(displayName, email) => {
-          const id = `user-${Date.now().toString(36)}`;
-          setProfiles((prev) => [
-            ...prev,
-            { id, displayName, email, roleLabel: 'Atelier' },
-          ]);
-          setActiveProfileId(id);
-        }}
+        onCreateProfile={(displayName, email) => void handleCreateProfile(displayName, email)}
         projects={savedProjects}
         activeProjectId={activeProjectId}
         currentConfig={config}
         currentRoomContext={roomContext}
         isReadOnly={isReadOnlyShare}
+        storageMode={storageMode}
         onLoadProject={handleLoadProject}
         onSaveProject={handleSaveProject}
         onDeleteProject={handleDeleteProject}
         onCreateShareLink={handleCreateShareLink}
+      />
+
+      <VariantComparatorModal
+        open={comparatorOpen}
+        onClose={() => setComparatorOpen(false)}
+        configA={config}
+        costA={activeCost}
+        supplier={activeSupplier}
+        hardwareTariff={activeHardwareOverride}
+        onApplyVariantB={(next) => safeChangeConfig(() => next)}
+        readOnly={isReadOnlyShare}
       />
     </div>
   );

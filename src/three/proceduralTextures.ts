@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MATERIALS_CATALOG } from '../core/materials';
-import type { MaterialId } from '../core/types';
+import type { FloorStyle, MaterialId } from '../core/types';
 
 export interface ProceduralMaterialSet {
   material: THREE.MeshPhysicalMaterial;
@@ -409,38 +409,151 @@ export function buildFurnitureMaterial(
   return material;
 }
 
-export function createStudioFloorTexture(maxAnisotropy: number): THREE.CanvasTexture {
+export function buildBirchPlyEdgeMaterial(maxAnisotropy: number): {
+  material: THREE.MeshStandardMaterial;
+  texture: THREE.CanvasTexture;
+} {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const layers = 11;
+  const layerH = size / layers;
+  for (let i = 0; i < layers; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#ead7b7' : '#c69e6d';
+    ctx.fillRect(0, i * layerH, size, layerH + 1);
+    ctx.fillStyle = 'rgba(110, 74, 38, 0.28)';
+    ctx.fillRect(0, i * layerH, size, 1.2);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = maxAnisotropy;
+  const material = new THREE.MeshStandardMaterial({
+    map: texture,
+    roughness: 0.62,
+    metalness: 0.02,
+  });
+  return { material, texture };
+}
+
+export function createRoomFloorTexture(
+  maxAnisotropy: number,
+  style: FloorStyle | 'studio' | 'studio_dark' = 'studio',
+): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#e0ddd4';
-  ctx.fillRect(0, 0, size, size);
-
-  ctx.strokeStyle = '#d1cdc2';
-  ctx.lineWidth = 1;
-  const step = 128;
-  for (let i = 0; i <= size; i += step) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, size);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(size, i);
-    ctx.stroke();
+  if (style === 'parquet_chene') {
+    ctx.fillStyle = '#c8a679';
+    ctx.fillRect(0, 0, size, size);
+    const rows = 8;
+    const rowH = size / rows;
+    const tones = ['#caa87c', '#bf9b6d', '#d2b287', '#b69062'];
+    for (let r = 0; r < rows; r++) {
+      const y = r * rowH;
+      const offset = (r % 2) * (size / 2) + (r % 3) * 42;
+      for (let c = -1; c <= 2; c++) {
+        const x = c * (size / 2) + offset;
+        ctx.fillStyle = tones[(r + c + 4) % tones.length];
+        ctx.fillRect(x, y, size / 2 - 2, rowH - 2);
+        // Subtle wood grain streaks
+        ctx.fillStyle = 'rgba(120, 78, 38, 0.14)';
+        for (let g = 0; g < 6; g++) {
+          ctx.fillRect(x + 4, y + 6 + g * 9, size / 2 - 12, 1.4);
+        }
+      }
+      ctx.fillStyle = 'rgba(82, 54, 28, 0.25)';
+      ctx.fillRect(0, y + rowH - 2, size, 2);
+    }
+  } else if (style === 'beton_cire') {
+    ctx.fillStyle = '#b9b6af';
+    ctx.fillRect(0, 0, size, size);
+    const rand = seededNoise(913);
+    for (let i = 0; i < 900; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 8 + rand() * 34;
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(65,62,56,0.045)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(92, 88, 82, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0, 0, size, size);
+  } else if (style === 'carrelage') {
+    ctx.fillStyle = '#dedbd2';
+    ctx.fillRect(0, 0, size, size);
+    const step = 128;
+    for (let y = 0; y < size; y += step) {
+      for (let x = 0; x < size; x += step) {
+        ctx.fillStyle = (x / step + y / step) % 2 === 0 ? '#e3e0d7' : '#d9d6cc';
+        ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
+      }
+    }
+    ctx.strokeStyle = '#b4b0a5';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= size; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+  } else if (style === 'studio_dark') {
+    ctx.fillStyle = '#1b1d22';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#272a32';
+    ctx.lineWidth = 1;
+    const step = 128;
+    for (let i = 0; i <= size; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = '#e0ddd4';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#d1cdc2';
+    ctx.lineWidth = 1;
+    const step = 128;
+    for (let i = 0; i <= size; i += step) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 16);
+  tex.repeat.set(style === 'parquet_chene' ? 14 : 16, style === 'parquet_chene' ? 14 : 16);
   tex.anisotropy = maxAnisotropy;
   return tex;
+}
+
+export function createStudioFloorTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  return createRoomFloorTexture(maxAnisotropy, 'studio');
 }
 
 export function createContactShadowTexture(): THREE.CanvasTexture {
@@ -461,3 +574,4 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+

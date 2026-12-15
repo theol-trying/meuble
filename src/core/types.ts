@@ -92,9 +92,16 @@ export interface ModuleInteriorConfig {
   softClose: boolean;
 }
 
+export type LayoutShape = 'linear' | 'l_shape' | 'u_shape';
+
+export type ModuleWing = 'main' | 'right' | 'left';
+
+export type FloorStyle = 'parquet_chene' | 'beton_cire' | 'carrelage';
+
 export interface ModuleConfig {
   id: string;
   name: string;
+  wing?: ModuleWing;
   widthMm: number;
   heightMm: number;
   depthMm: number;
@@ -123,6 +130,8 @@ export interface FurnitureConfig {
   hiddenThicknessMm: number;
   selectedSupplier: SupplierId;
   selectedHardwareSupplier: HardwareSupplierId;
+  layoutShape?: LayoutShape;
+  cornerFillerMm?: number;
   modules: ModuleConfig[];
 }
 
@@ -357,11 +366,29 @@ export interface RoomOutlet {
   yMm: number;
 }
 
+export interface RoomRadiator {
+  id: string;
+  label: string;
+  xMm: number;
+  widthMm: number;
+  heightMm: number;
+  depthMm: number;
+}
+
+export interface RoomSwitch {
+  id: string;
+  label: string;
+  xMm: number;
+  yMm: number;
+}
+
 export interface RoomContextConfig {
   enabled: boolean;
   wallWidthMm: number;
   wallHeightMm: number;
   wallColorHex: string;
+  floorStyle?: FloorStyle;
+  showSwingArcs?: boolean;
   baseboardHeightMm: number;
   baseboardDepthMm: number;
   furnitureOffsetXMm: number;
@@ -371,6 +398,23 @@ export interface RoomContextConfig {
   windowWidthMm: number;
   windowHeightMm: number;
   outlets: RoomOutlet[];
+  radiators?: RoomRadiator[];
+  switches?: RoomSwitch[];
+}
+
+export interface ConsumablesBom {
+  finishLabel: string;
+  finishSurfaceM2: number;
+  finishCoats: number;
+  finishLitersNeeded: number;
+  finishCansQty: number;
+  finishCanSizeLabel: string;
+  edgeBandingMeters: number;
+  edgeRolls10mQty: number;
+  glueMlNeeded: number;
+  glueBottles250mlQty: number;
+  sandpaperSheetsQty: number;
+  estimatedConsumablesEur: number;
 }
 
 export interface RoomCollisionWarning {

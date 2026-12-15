@@ -1,6 +1,8 @@
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import type {
+  BoardLayout,
   ConstraintViolation,
+  ConsumablesBom,
   CostBreakdown,
   CutPiece,
   FurnitureConfig,
@@ -40,6 +42,8 @@ export function createDefaultConfig(): FurnitureConfig {
     hiddenThicknessMm: 15,
     selectedSupplier: 'leroy_merlin',
     selectedHardwareSupplier: 'same_as_wood',
+    layoutShape: 'linear',
+    cornerFillerMm: 50,
     modules: [
       {
         id: 'mod-1',
@@ -163,15 +167,47 @@ export function distributeTotalWidthMm(modules: ModuleConfig[], targetTotalMm: n
   });
 }
 
+export function getMainLinearWidthMm(config: FurnitureConfig): number {
+  const shape = config.layoutShape ?? 'linear';
+  const mainMods =
+    shape === 'linear' ? config.modules : config.modules.filter((m) => (m.wing ?? 'main') === 'main');
+  return mainMods.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+}
+
 export function validateConstraints(config: FurnitureConfig): ConstraintViolation[] {
   const violations: ConstraintViolation[] = [];
-  const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+  const shape = config.layoutShape ?? 'linear';
+  const totalW = getMainLinearWidthMm(config);
 
   if (Math.abs(totalW - config.totalWidthMm) > 2) {
     violations.push({
       severity: 'warning',
-      message: `Somme des modules (${totalW} mm) différente de la cible (${config.totalWidthMm} mm).`,
+      message: `Somme des modules principaux (${totalW} mm) différente de la cible (${config.totalWidthMm} mm).`,
     });
+  }
+
+  if (shape !== 'linear') {
+    const rightCount = config.modules.filter((m) => m.wing === 'right').length;
+    const leftCount = config.modules.filter((m) => m.wing === 'left').length;
+    const filler = config.cornerFillerMm ?? 50;
+    if (rightCount === 0 && (shape === 'l_shape' || shape === 'u_shape')) {
+      violations.push({
+        severity: 'warning',
+        message: 'Configuration en angle active sans module sur le retour droit : assignez au moins un caisson au « Retour Droit 90° ».',
+      });
+    }
+    if (shape === 'u_shape' && leftCount === 0) {
+      violations.push({
+        severity: 'warning',
+        message: 'Configuration en U active sans module sur le retour gauche : assignez un caisson au « Retour Gauche 90° ».',
+      });
+    }
+    if (filler < 35) {
+      violations.push({
+        severity: 'warning',
+        message: `Fileur d'angle (${filler} mm) inférieur à 35 mm : risque de collision entre poignées à 90°.`,
+      });
+    }
   }
 
   for (const mod of config.modules) {
@@ -534,6 +570,48 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     }
   });
 
+  // Corner fillers for L / U layouts
+  const shape = config.layoutShape ?? 'linear';
+  if (shape !== 'linear') {
+    const filler = clampMm(config.cornerFillerMm ?? 50, 20, 150);
+    const hasRight = config.modules.some((m) => m.wing === 'right');
+    const hasLeft = shape === 'u_shape' && config.modules.some((m) => m.wing === 'left');
+    if (hasRight) {
+      pieces.push({
+        code: 'ANGLE-FIL-D',
+        moduleId: 'corner-right',
+        moduleName: 'Angle 90° Droit',
+        partName: 'Fileur & tasseau d’angle droit 90°',
+        zone: 'visible',
+        materialId: config.visibleMaterialId,
+        materialName: visName,
+        qty: 2,
+        lengthMm: config.defaultHeightMm,
+        widthMm: filler,
+        thicknessMm: tVis,
+        edgeBandingMeters: edgeMult * (config.defaultHeightMm / 1000),
+        note: `Jeu ouverture poignée angle (${filler} mm)`,
+      });
+    }
+    if (hasLeft) {
+      pieces.push({
+        code: 'ANGLE-FIL-G',
+        moduleId: 'corner-left',
+        moduleName: 'Angle 90° Gauche',
+        partName: 'Fileur & tasseau d’angle gauche 90°',
+        zone: 'visible',
+        materialId: config.visibleMaterialId,
+        materialName: visName,
+        qty: 2,
+        lengthMm: config.defaultHeightMm,
+        widthMm: filler,
+        thicknessMm: tVis,
+        edgeBandingMeters: edgeMult * (config.defaultHeightMm / 1000),
+        note: `Jeu ouverture poignée angle (${filler} mm)`,
+      });
+    }
+  }
+
   // Plinth front/back if plinth base selected
   if (config.baseStyle === 'plinthe' && config.baseHeightMm >= 30) {
     const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
@@ -659,6 +737,7 @@ export function calculateProjectCost(
   cutList: CutPiece[],
   supplier: SupplierProfile = SUPPLIERS_CATALOG[config.selectedSupplier] ?? SUPPLIERS_CATALOG.leroy_merlin,
   hardwareOverride?: SupplierHardwareTariff,
+  nestingBoardsOverride?: BoardLayout[],
 ): CostBreakdown {
   const zoneRects: Record<'visible' | 'front' | 'hidden', PackableRect[]> = {
     visible: [],
@@ -729,16 +808,28 @@ export function calculateProjectCost(
     config.sawKerfMm,
   );
 
+  // Use live CNC nesting board counts when provided (Price <-> CNC Nesting sync)
+  const useNestingSync = Array.isArray(nestingBoardsOverride) && nestingBoardsOverride.length > 0;
+  const visBoardsCount = useNestingSync
+    ? nestingBoardsOverride.filter((b) => b.zone === 'visible').length
+    : visPack.boards.length;
+  const frontBoardsCount = useNestingSync
+    ? nestingBoardsOverride.filter((b) => b.zone === 'front').length
+    : frontPack.boards.length;
+  const hidBoardsCount = useNestingSync
+    ? nestingBoardsOverride.filter((b) => b.zone === 'hidden').length
+    : hidPack.boards.length;
+
   // Adjust board price proportionally if user overrides thickness away from catalog thickness
   const priceScale = (selectedThick: number, offerThick: number) =>
     Math.max(0.7, Math.min(1.6, selectedThick / Math.max(10, offerThick)));
 
   const woodVisibleEur =
-    Math.round(visPack.boards.length * visOffer.pricePerBoardEur * priceScale(config.visibleThicknessMm, visOffer.thicknessMm) * 100) / 100;
+    Math.round(visBoardsCount * visOffer.pricePerBoardEur * priceScale(config.visibleThicknessMm, visOffer.thicknessMm) * 100) / 100;
   const woodFrontEur =
-    Math.round(frontPack.boards.length * frontOffer.pricePerBoardEur * priceScale(config.frontThicknessMm, frontOffer.thicknessMm) * 100) / 100;
+    Math.round(frontBoardsCount * frontOffer.pricePerBoardEur * priceScale(config.frontThicknessMm, frontOffer.thicknessMm) * 100) / 100;
   const woodHiddenEur =
-    Math.round(hidPack.boards.length * hidOffer.pricePerBoardEur * priceScale(config.hiddenThicknessMm, hidOffer.thicknessMm) * 100) / 100;
+    Math.round(hidBoardsCount * hidOffer.pricePerBoardEur * priceScale(config.hiddenThicknessMm, hidOffer.thicknessMm) * 100) / 100;
 
   const totalWoodEur = Math.round((woodVisibleEur + woodFrontEur + woodHiddenEur) * 100) / 100;
   const totalCuts = visPack.cuts + frontPack.cuts + hidPack.cuts;
@@ -807,13 +898,45 @@ export function calculateProjectCost(
   const isRawWood = MATERIALS_CATALOG[config.visibleMaterialId].category === 'bois_massif';
   const finishEur = isRawWood ? activeHwTariff.finishOilOrWaxEur : 0;
 
-  const allBoards = [...visPack.boards, ...frontPack.boards, ...hidPack.boards].map((b, idx) => ({
-    ...b,
-    boardIndex: idx + 1,
-  }));
+  const allBoards: PackedBoard[] = useNestingSync
+    ? nestingBoardsOverride.map((b, idx) => ({
+        boardIndex: idx + 1,
+        zone: b.zone,
+        materialId: b.materialId,
+        materialName: b.materialName,
+        boardLengthMm: b.boardLengthMm,
+        boardWidthMm: b.boardWidthMm,
+        thicknessMm: b.thicknessMm,
+        usedAreaRatio: b.usedAreaRatio,
+        wasteAreaRatio: b.wasteAreaRatio,
+        strips: [
+          {
+            stripIndex: 1,
+            usedLengthMm: b.boardLengthMm,
+            capacityMm: b.boardLengthMm,
+            items: b.pieces.map((p) => ({
+              code: p.code,
+              label: p.label,
+              lengthMm: p.rotated ? p.widthMm : p.lengthMm,
+              widthMm: p.rotated ? p.lengthMm : p.widthMm,
+            })),
+          },
+        ],
+      }))
+    : [...visPack.boards, ...frontPack.boards, ...hidPack.boards].map((b, idx) => ({
+        ...b,
+        boardIndex: idx + 1,
+      }));
 
-  const totalUsedArea = visPack.usedAreaMm2 + frontPack.usedAreaMm2 + hidPack.usedAreaMm2;
-  const totalBoardArea = visPack.totalBoardAreaMm2 + frontPack.totalBoardAreaMm2 + hidPack.totalBoardAreaMm2;
+  const totalUsedArea = useNestingSync
+    ? nestingBoardsOverride.reduce(
+        (acc, b) => acc + b.pieces.reduce((pAcc, p) => pAcc + p.lengthMm * p.widthMm, 0),
+        0,
+      )
+    : visPack.usedAreaMm2 + frontPack.usedAreaMm2 + hidPack.usedAreaMm2;
+  const totalBoardArea = useNestingSync
+    ? nestingBoardsOverride.reduce((acc, b) => acc + b.boardLengthMm * b.boardWidthMm, 0)
+    : visPack.totalBoardAreaMm2 + frontPack.totalBoardAreaMm2 + hidPack.totalBoardAreaMm2;
   const wastePercent = totalBoardArea > 0 ? Math.max(0, Math.round((1 - totalUsedArea / totalBoardArea) * 100)) : 0;
 
   const totalProjectEur = Math.round((totalWoodEur + cutServiceEur + edgeBandingEur + hardwareEur + finishEur) * 100) / 100;
@@ -833,6 +956,77 @@ export function calculateProjectCost(
     wastePercent,
     estimatedWeightKg: Math.round((woodMassKg + hardwareMassKg) * 10) / 10,
     packedBoards: allBoards,
+  };
+}
+
+export function computeConsumablesBom(
+  config: FurnitureConfig,
+  cutList: CutPiece[],
+  cost: CostBreakdown,
+): ConsumablesBom {
+  const visMat = MATERIALS_CATALOG[config.visibleMaterialId];
+  const frontMat = MATERIALS_CATALOG[config.frontMaterialId];
+  const needsWoodFinish =
+    visMat.category === 'bois_massif' ||
+    visMat.id === 'contreplaque_bouleau' ||
+    frontMat.category === 'bois_massif' ||
+    frontMat.id === 'laque_sauge' ||
+    frontMat.id === 'laque_anthracite';
+
+  // Exterior & front panel surfaces (2 faces for doors/shelves/visible panels)
+  const finishSurfaceM2Raw = cutList
+    .filter((p) => p.zone === 'visible' || p.zone === 'front')
+    .reduce((acc, p) => acc + ((p.lengthMm * p.widthMm) / 1_000_000) * p.qty * 1.6, 0);
+  const finishSurfaceM2 = Math.round(finishSurfaceM2Raw * 10) / 10;
+
+  const finishCoats = needsWoodFinish ? 2 : 0;
+  // Standard coverage ~ 11 m²/L per coat -> liters needed for 2 coats
+  const finishLitersNeeded =
+    finishCoats > 0 ? Math.round(((finishSurfaceM2 * finishCoats) / 11) * 100) / 100 : 0;
+  const finishCansQty = finishLitersNeeded > 0 ? Math.max(1, Math.ceil(finishLitersNeeded / 0.75)) : 0;
+
+  const finishLabel =
+    visMat.category === 'bois_massif'
+      ? 'Huile-cire mate écologique ou vernis polyuréthane'
+      : visMat.id === 'contreplaque_bouleau'
+        ? 'Vernis incolore satiné bois clair'
+        : 'Sous-couche + laque satinée (si retouches chant)';
+
+  const edgeBandingMeters = Math.round(cutList.reduce((acc, p) => acc + p.edgeBandingMeters, 0) * 10) / 10;
+  const edgeRolls10mQty = edgeBandingMeters > 0 ? Math.ceil(edgeBandingMeters / 10) : 0;
+
+  // PVA D3 wood glue: ~18 ml per module + 4 ml per shelf/divider + 3 ml per dowel joint
+  const glueMlNeeded = Math.round(
+    config.modules.length * 18 +
+      config.modules.reduce((acc, m) => acc + (m.interior.verticalDividers + m.interior.shelvesCount) * 4, 0),
+  );
+  const glueBottles250mlQty = Math.max(1, Math.ceil(glueMlNeeded / 250));
+
+  const sandpaperSheetsQty = Math.max(3, Math.ceil(finishSurfaceM2 * 0.9) + config.modules.length);
+
+  const estimatedConsumablesEur =
+    Math.round(
+      (finishCansQty * 24.5 +
+        edgeRolls10mQty * (config.edgeBanding === 'placage_bois' ? 14.9 : 9.5) +
+        glueBottles250mlQty * 7.9 +
+        sandpaperSheetsQty * 1.2 +
+        (cost.boardsCount > 0 ? 0 : 0)) *
+        100,
+    ) / 100;
+
+  return {
+    finishLabel,
+    finishSurfaceM2,
+    finishCoats,
+    finishLitersNeeded,
+    finishCansQty,
+    finishCanSizeLabel: 'Pot 0,75 L',
+    edgeBandingMeters,
+    edgeRolls10mQty,
+    glueMlNeeded,
+    glueBottles250mlQty,
+    sandpaperSheetsQty,
+    estimatedConsumablesEur,
   };
 }
 

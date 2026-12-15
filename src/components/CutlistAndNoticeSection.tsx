@@ -259,14 +259,14 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
       {/* 1. Cutlist & Merchant Order Table */}
       <div
         id="section-commande-decoupe"
-        className="bg-white border border-zinc-200 rounded-2xl p-6 lg:p-8 space-y-5 print-break-inside-avoid"
+        className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 lg:p-8 space-y-5 print-break-inside-avoid"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <div className="text-xs font-medium text-zinc-500">
+            <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
               Bon de commande magasin / site marchand · {woodSupplier.name}
             </div>
-            <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 mt-0.5">
+            <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 dark:text-zinc-50 mt-0.5">
               Liste de découpe &amp; commande ({bom.totalCutPieces} pièces · {bom.totalBoards} panneau
               {bom.totalBoards > 1 ? 'x' : ''})
             </h2>
@@ -302,10 +302,10 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
           </div>
         </div>
 
-        <div className="overflow-x-auto border border-zinc-200 rounded-xl">
+        <div className="overflow-x-auto border border-zinc-200 dark:border-zinc-800 rounded-xl">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+              <tr className="bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-b border-zinc-200 dark:border-zinc-700">
                 <th className="py-3 px-3.5 font-semibold">Repère</th>
                 <th className="py-3 px-3.5 font-semibold">Compartiment</th>
                 <th className="py-3 px-3.5 font-semibold">Désignation</th>
@@ -315,18 +315,18 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
                 <th className="py-3 px-3.5 font-semibold">Remarque</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {cutList.map((row, idx) => (
-                <tr key={`${row.code}-${idx}`} className="hover:bg-zinc-50/70">
-                  <td className="py-2.5 px-3.5 font-mono font-semibold text-zinc-900">{row.code}</td>
-                  <td className="py-2.5 px-3.5 text-zinc-700">{row.moduleName}</td>
-                  <td className="py-2.5 px-3.5 font-medium text-zinc-900">{row.partName}</td>
-                  <td className="py-2.5 px-3.5 text-zinc-600">{row.materialName}</td>
-                  <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums">{row.qty}</td>
-                  <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums text-zinc-900">
+                <tr key={`${row.code}-${idx}`} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-zinc-900 dark:text-zinc-100">{row.code}</td>
+                  <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">{row.moduleName}</td>
+                  <td className="py-2.5 px-3.5 font-medium text-zinc-900 dark:text-zinc-100">{row.partName}</td>
+                  <td className="py-2.5 px-3.5 text-zinc-600 dark:text-zinc-400">{row.materialName}</td>
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums text-zinc-900 dark:text-zinc-100">{row.qty}</td>
+                  <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums text-zinc-900 dark:text-zinc-100">
                     {row.lengthMm} × {row.widthMm} × {row.thicknessMm}
                   </td>
-                  <td className="py-2.5 px-3.5 text-zinc-500">{row.note}</td>
+                  <td className="py-2.5 px-3.5 text-zinc-500 dark:text-zinc-400">{row.note}</td>
                 </tr>
               ))}
             </tbody>
@@ -338,17 +338,17 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
       <div
         id="section-notice-ikea"
         ref={noticeRef}
-        className="bg-white border border-zinc-200 rounded-2xl p-6 lg:p-8 space-y-6 print-page-break"
+        className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 lg:p-8 space-y-6 print-page-break"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 pb-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-200 dark:border-zinc-800 pb-5">
           <div>
-            <div className="text-xs font-medium text-zinc-500">
+            <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
               Notice de montage illustrée · Format IKEA pas-à-pas
             </div>
-            <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 mt-0.5">
+            <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 dark:text-zinc-50 mt-0.5">
               Guide d’assemblage — {config.projectName}
             </h2>
-            <div className="text-xs font-mono text-zinc-500 mt-1 tabular-nums">
+            <div className="text-xs font-mono text-zinc-500 dark:text-zinc-400 mt-1 tabular-nums">
               Dimensions montées : {totalW} × {config.defaultDepthMm} × {totalH} mm · Masse {cost.estimatedWeightKg} kg ·{' '}
               2 personnes conseillées
             </div>
@@ -378,16 +378,16 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
 
         {/* Upfront Checklist: Tools, Panels, Screws & Hardware */}
         <div className="space-y-3" data-testid="notice-upfront-checklist">
-          <div className="flex items-center gap-2 text-sm font-bold text-zinc-900">
-            <Wrench className="w-4 h-4 text-zinc-700" />
+          <div className="flex items-center gap-2 text-sm font-bold text-zinc-900 dark:text-zinc-100">
+            <Wrench className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
             <span>Rappel avant montage : outillage, panneaux, visserie &amp; quincaillerie</span>
           </div>
 
           <div className="checklist-grid grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Tools */}
-            <div className="checklist-box border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-2">
-              <div className="text-xs font-bold text-zinc-900 uppercase tracking-wide">Outillage requis</div>
-              <ul className="space-y-1.5 text-xs text-zinc-700 list-disc pl-4">
+            <div className="checklist-box border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 bg-zinc-50/70 dark:bg-zinc-800/40 space-y-2">
+              <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wide">Outillage requis</div>
+              <ul className="space-y-1.5 text-xs text-zinc-700 dark:text-zinc-300 list-disc pl-4">
                 {bom.tools.map((tool, i) => (
                   <li key={i}>{tool}</li>
                 ))}
@@ -395,41 +395,41 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
             </div>
 
             {/* Panels & Boards */}
-            <div className="checklist-box border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-2">
-              <div className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+            <div className="checklist-box border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 bg-zinc-50/70 dark:bg-zinc-800/40 space-y-2">
+              <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wide">
                 Panneaux à utiliser ({bom.totalBoards} plateaux → {bom.totalCutPieces} pièces)
               </div>
               <div className="space-y-2 text-xs">
                 {Array.from(panelSummary.values()).map((pan, i) => (
-                  <div key={i} className="flex items-center justify-between gap-2 border-b border-zinc-200/80 pb-1.5">
+                  <div key={i} className="flex items-center justify-between gap-2 border-b border-zinc-200/80 dark:border-zinc-800 pb-1.5">
                     <div>
-                      <div className="font-semibold text-zinc-900">{pan.name}</div>
-                      <div className="text-[11px] font-mono text-zinc-500">
+                      <div className="font-semibold text-zinc-900 dark:text-zinc-100">{pan.name}</div>
+                      <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
                         {pan.format} · ép. {pan.thicknessMm} mm
                       </div>
                     </div>
-                    <span className="font-mono font-bold text-zinc-900 tabular-nums shrink-0">×{pan.count}</span>
+                    <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">×{pan.count}</span>
                   </div>
                 ))}
-                <div className="text-[11px] text-zinc-500 pt-0.5">
-                  Fournisseur panneaux : <strong className="text-zinc-800">{woodSupplier.name}</strong>
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 pt-0.5">
+                  Fournisseur panneaux : <strong className="text-zinc-800 dark:text-zinc-200">{woodSupplier.name}</strong>
                 </div>
               </div>
             </div>
 
             {/* Exact Screws & Hardware Count */}
-            <div className="checklist-box border border-zinc-200 rounded-xl p-4 bg-zinc-50/70 space-y-2">
-              <div className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+            <div className="checklist-box border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 bg-zinc-50/70 dark:bg-zinc-800/40 space-y-2">
+              <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wide">
                 Visserie &amp; Quincaillerie ({hwSupplier ? hwSupplier.name : woodSupplier.name})
               </div>
-              <div className="divide-y divide-zinc-200/80 text-xs max-h-56 overflow-y-auto pr-1">
+              <div className="divide-y divide-zinc-200/80 dark:divide-zinc-800 text-xs max-h-56 overflow-y-auto pr-1">
                 {bom.items.map((item) => (
                   <div key={item.id} className="py-1.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-medium text-zinc-900 truncate">{item.label}</div>
-                      <div className="text-[11px] text-zinc-500 truncate">{item.spec}</div>
+                      <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{item.label}</div>
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">{item.spec}</div>
                     </div>
-                    <span className="font-mono font-bold text-zinc-900 tabular-nums shrink-0">
+                    <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">
                       {item.qty} {item.unit}
                     </span>
                   </div>
@@ -444,14 +444,14 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
           {assemblySteps.map((step) => (
             <article
               key={step.num}
-              className="border border-zinc-200 rounded-xl p-4 bg-zinc-50/50 flex flex-col justify-between gap-3 print-break-inside-avoid"
+              className="border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 bg-zinc-50/50 dark:bg-zinc-800/30 flex flex-col justify-between gap-3 print-break-inside-avoid"
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-zinc-900 text-white font-mono text-xs font-bold">
+                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-zinc-900 dark:bg-amber-600 text-white font-mono text-xs font-bold">
                     {step.num}
                   </span>
-                  <span className="text-[11px] font-mono text-zinc-500 truncate">{step.hardwareUsed}</span>
+                  <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate">{step.hardwareUsed}</span>
                 </div>
 
                 <IkeaStepIllustration
@@ -465,15 +465,15 @@ export function CutlistAndNoticeSection({ config, cutList, cost }: CutlistAndNot
                 />
 
                 <div>
-                  <h3 className="text-sm font-bold text-zinc-900">{step.title}</h3>
-                  <div className="text-[11px] font-mono text-zinc-500 mt-0.5">{step.piecesUsed}</div>
+                  <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{step.title}</h3>
+                  <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 mt-0.5">{step.piecesUsed}</div>
                 </div>
 
-                <p className="text-xs text-zinc-700 leading-relaxed">{step.body}</p>
+                <p className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">{step.body}</p>
               </div>
 
-              <div className="text-[11px] text-zinc-600 bg-white border border-zinc-200 rounded-lg px-2.5 py-2">
-                <span className="font-semibold text-zinc-900">Astuce atelier :</span> {step.tip}
+              <div className="text-[11px] text-zinc-600 dark:text-zinc-300 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-2.5 py-2">
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">Astuce atelier :</span> {step.tip}
               </div>
             </article>
           ))}

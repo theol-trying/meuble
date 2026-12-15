@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { USDZExporter } from 'three/addons/exporters/USDZExporter.js';
 
 function cloneCleanExportGroup(source: THREE.Group): THREE.Group {
   const clean = new THREE.Group();
@@ -9,9 +7,8 @@ function cloneCleanExportGroup(source: THREE.Group): THREE.Group {
 
   source.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
-    if (obj.userData?.isRaycastProxy) return;
+    if (obj.userData?.isRaycastProxy || obj.userData?.isHelperOverlay) return;
     if (!obj.visible) return;
-    // Clone mesh in world coordinates relative to furniture root
     const clonedMesh = new THREE.Mesh(obj.geometry, obj.material);
     clonedMesh.name = obj.name || 'panneau';
     const relMatrix = new THREE.Matrix4().copy(source.matrixWorld).invert().multiply(obj.matrixWorld);
@@ -23,6 +20,7 @@ function cloneCleanExportGroup(source: THREE.Group): THREE.Group {
 }
 
 export async function generateGlbBlob(furnitureGroup: THREE.Group): Promise<Blob> {
+  const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
   const exporter = new GLTFExporter();
   const clean = cloneCleanExportGroup(furnitureGroup);
   const buffer = (await exporter.parseAsync(clean, { binary: true })) as ArrayBuffer;
@@ -30,6 +28,7 @@ export async function generateGlbBlob(furnitureGroup: THREE.Group): Promise<Blob
 }
 
 export async function generateUsdzBlob(furnitureGroup: THREE.Group): Promise<Blob> {
+  const { USDZExporter } = await import('three/addons/exporters/USDZExporter.js');
   const exporter = new USDZExporter();
   const clean = cloneCleanExportGroup(furnitureGroup);
   const arrayBuffer = await exporter.parseAsync(clean);

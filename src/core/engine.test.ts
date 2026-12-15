@@ -3,13 +3,25 @@ import assert from 'node:assert/strict';
 import {
   buildCutList,
   calculateProjectCost,
+  computeConsumablesBom,
   computeHardwareBom,
   computeStructuralChecks,
   createDefaultConfig,
   distributeTotalWidthMm,
+  getMainLinearWidthMm,
   validateConstraints,
 } from './engine.ts';
-import { computeModuleDrillingPlans, generate1To1DrillingSvg } from './drilling.ts';
+import {
+  formatForBoutiqueDuBois,
+  formatForGsbCounterHtml,
+  formatForIlicut,
+  formatForTosize,
+} from './assistantExport.ts';
+import {
+  computeModuleDrillingPlans,
+  generate1To1DrillingSvg,
+  generateAllDrillingTemplatePages,
+} from './drilling.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { computeInteractiveNesting, generateNestingDxf, generateNestingSvg } from './nesting.ts';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './roomCollision.ts';
@@ -178,5 +190,106 @@ test('room collision engine flags outlet overlap without cableAccess and tall wi
   assert.ok(warnings.some((w) => w.id.startsWith('outlet-')));
   assert.ok(warnings.some((w) => w.id.startsWith('win-static-')));
 });
+
+test('L/U corner layout generates corner filler cutlist pieces and adjusts main linear width', () => {
+  const cfg = createDefaultConfig();
+  cfg.layoutShape = 'u_shape';
+  cfg.cornerFillerMm = 60;
+  cfg.modules[0].wing = 'left';
+  cfg.modules[2].wing = 'right';
+
+  assert.equal(getMainLinearWidthMm(cfg), cfg.modules[1].widthMm);
+  const cuts = buildCutList(cfg);
+  const rightFiller = cuts.find((c) => c.code === 'ANGLE-FIL-D');
+  const leftFiller = cuts.find((c) => c.code === 'ANGLE-FIL-G');
+  assert.ok(rightFiller);
+  assert.ok(leftFiller);
+  assert.equal(rightFiller.widthMm, 60);
+  assert.equal(leftFiller.qty, 2);
+});
+
+test('calculateProjectCost syncs wood cost and board count directly from live CNC nesting boards', () => {
+  const cfg = createDefaultConfig();
+  const cutList = buildCutList(cfg);
+  const sup = SUPPLIERS_CATALOG.leroy_merlin;
+  const boards = computeInteractiveNesting(cfg, cutList, sup, {
+    grainLockByZone: { visible: true, front: true, hidden: false },
+    overrides: {},
+  });
+  const baseCost = calculateProjectCost(cfg, cutList, sup, undefined, boards);
+
+  // Move one visible piece onto a new extra visible board to simulate manual/grain-lock split
+  const extraBoard = {
+    ...boards[0],
+    boardIndex: boards.length + 1,
+    pieces: [boards[0].pieces[0]],
+  };
+  const syncedCost = calculateProjectCost(cfg, cutList, sup, undefined, [...boards, extraBoard]);
+  assert.equal(syncedCost.boardsCount, baseCost.boardsCount + 1);
+  assert.ok(syncedCost.totalWoodEur > baseCost.totalWoodEur);
+  assert.ok(syncedCost.totalProjectEur > baseCost.totalProjectEur);
+});
+
+test('computeConsumablesBom calculates 2-coat finish cans, glue bottles, edge rolls, and sandpaper', () => {
+  const cfg = createDefaultConfig();
+  cfg.edgeBanding = 'abs_match';
+  const cutList = buildCutList(cfg);
+  const cost = calculateProjectCost(cfg, cutList);
+  const bom = computeConsumablesBom(cfg, cutList, cost);
+
+  assert.equal(bom.finishCoats, 2);
+  assert.ok(bom.finishCansQty >= 1);
+  assert.ok(bom.edgeRolls10mQty >= 1);
+  assert.ok(bom.glueBottles250mlQty >= 1);
+  assert.ok(bom.sandpaperSheetsQty >= 4);
+});
+
+test('assistantExport formats valid outputs for Ilicut, Tosize, La Boutique du Bois, and GSB counter HTML', () => {
+  const cfg = createDefaultConfig();
+  const cutList = buildCutList(cfg);
+  const cost = calculateProjectCost(cfg, cutList);
+
+  const ilicut = formatForIlicut(cutList, cfg);
+  assert.ok(ilicut.includes('Nom;Longueur (mm);Largeur (mm);Epaisseur (mm)'));
+  assert.ok(ilicut.includes('M1-J'));
+
+  const tosize = formatForTosize(cutList, cfg);
+  assert.ok(tosize.includes('Désignation\tLongueur (mm)\tLargeur (mm)'));
+
+  const boutique = formatForBoutiqueDuBois(cutList, cfg);
+  assert.ok(boutique.includes('Code | Panneau | Essence / Support'));
+
+  const html = formatForGsbCounterHtml(cfg, cutList, cost, 'Leroy Merlin');
+  assert.ok(html.includes('BON DE DÉCOUPE ATELIER') && html.includes('LEROY MERLIN'));
+});
+
+test('generateAllDrillingTemplatePages outputs multi-page booklet with A/B splice marks on tall modules', () => {
+  const cfg = createDefaultConfig();
+  cfg.defaultHeightMm = 900;
+  cfg.modules.forEach((m) => {
+    m.heightMm = 900;
+  });
+
+  const pages = generateAllDrillingTemplatePages(cfg);
+  assert.ok(pages.length >= cfg.modules.length * 2);
+  assert.ok(pages.some((p) => p.spliceMark?.includes('Repère A')));
+  assert.ok(pages.some((p) => p.spliceMark?.includes('Repère B')));
+});
+
+test('room collision engine detects radiator interference and light switch overlap', () => {
+  const cfg = createDefaultConfig();
+  cfg.defaultHeightMm = 1200;
+  const room = createDefaultRoomContext();
+  room.enabled = true;
+  room.radiators = [
+    { id: 'rad-test', label: 'Radiateur test', xMm: 0, widthMm: 800, heightMm: 650, depthMm: 120 },
+  ];
+  room.switches = [{ id: 'sw-test', label: 'Inter test', xMm: 200, yMm: 1050 }];
+
+  const warnings = evaluateRoomCollisions(cfg, room);
+  assert.ok(warnings.some((w) => w.id.startsWith('rad-')));
+  assert.ok(warnings.some((w) => w.id.startsWith('switch-')));
+});
+
 
 

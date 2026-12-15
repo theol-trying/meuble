@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -11,6 +12,12 @@
     font-family: var(--font-sans);
     background-color: #f6f5f1;
     color: #18181b;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  html.dark body {
+    background-color: #0e1013;
+    color: #f4f4f5;
   }
 
   h1, h2, h3, h4 {
@@ -33,6 +40,9 @@ input[type="range"].studio-slider {
   background: #e4e4e7;
   outline: none;
 }
+html.dark input[type="range"].studio-slider {
+  background: #27272a;
+}
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -44,6 +54,10 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   cursor: pointer;
 }
+html.dark input[type="range"].studio-slider::-webkit-slider-thumb {
+  background: #f59e0b;
+  border-color: #18181b;
+}
 input[type="range"].studio-slider::-moz-range-thumb {
   width: 18px;
   height: 18px;
@@ -52,6 +66,10 @@ input[type="range"].studio-slider::-moz-range-thumb {
   border: 3px solid #ffffff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   cursor: pointer;
+}
+html.dark input[type="range"].studio-slider::-moz-range-thumb {
+  background: #f59e0b;
+  border-color: #18181b;
 }
 
 @media print {
@@ -64,23 +82,38 @@ input[type="range"].studio-slider::-moz-range-thumb {
   }
   body[data-print-mode="cutlist"] #studio-3d,
   body[data-print-mode="cutlist"] #tarifs-tiers,
-  body[data-print-mode="cutlist"] #section-notice-ikea {
+  body[data-print-mode="cutlist"] #debit-planches,
+  body[data-print-mode="cutlist"] #section-notice-ikea,
+  body[data-print-mode="cutlist"] #section-assistant-commande,
+  body[data-print-mode="cutlist"] #section-gabarits-1-1 {
     display: none !important;
   }
   body[data-print-mode="notice"] #studio-3d,
   body[data-print-mode="notice"] #tarifs-tiers,
-  body[data-print-mode="notice"] #section-commande-decoupe {
+  body[data-print-mode="notice"] #debit-planches,
+  body[data-print-mode="notice"] #section-commande-decoupe,
+  body[data-print-mode="notice"] #section-assistant-commande,
+  body[data-print-mode="notice"] #section-gabarits-1-1 {
     display: none !important;
   }
   body[data-print-mode="notice"] #section-notice-ikea {
     break-before: auto !important;
     page-break-before: auto !important;
   }
+  body[data-print-mode="counter"] #studio-3d,
+  body[data-print-mode="counter"] #tarifs-tiers,
+  body[data-print-mode="counter"] #debit-planches,
+  body[data-print-mode="counter"] #section-commande-decoupe,
+  body[data-print-mode="counter"] #section-notice-ikea,
+  body[data-print-mode="counter"] #section-gabarits-1-1 {
+    display: none !important;
+  }
   body[data-print-mode="templates"] #studio-3d,
   body[data-print-mode="templates"] #tarifs-tiers,
   body[data-print-mode="templates"] #debit-planches,
   body[data-print-mode="templates"] #section-commande-decoupe,
-  body[data-print-mode="templates"] #section-notice-ikea {
+  body[data-print-mode="templates"] #section-notice-ikea,
+  body[data-print-mode="templates"] #section-assistant-commande {
     display: none !important;
   }
   body[data-print-mode="templates"] main {
@@ -93,6 +126,9 @@ input[type="range"].studio-slider::-moz-range-thumb {
     padding: 0 !important;
     margin: 0 !important;
   }
+  body[data-print-mode="templates"] [data-testid="drilling-booklet-pages"] {
+    display: block !important;
+  }
   body[data-print-mode="templates"] .gabarit-a4-page {
     width: 210mm !important;
     max-width: none !important;
@@ -100,6 +136,13 @@ input[type="range"].studio-slider::-moz-range-thumb {
     border: none !important;
     box-shadow: none !important;
     margin: 0 !important;
+    padding: 0 !important;
+    break-after: page;
+    page-break-after: always;
+  }
+  body[data-print-mode="templates"] .gabarit-a4-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
   .print-break-inside-avoid {
     break-inside: avoid;

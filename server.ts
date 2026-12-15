@@ -4,12 +4,15 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { buildCutList, calculateProjectCost, computeStructuralChecks, validateConstraints } from './src/core/engine.ts';
-import type { FurnitureConfig, SavedProject, SupplierId } from './src/core/types.ts';
+import type { AtelierUserProfile, FurnitureConfig, SavedProject, SupplierId } from './src/core/types.ts';
 import {
   createShareSnapshot,
   deleteProjectById,
   getShareSnapshot,
+  getStorageMode,
+  listProfiles,
   listProjects,
+  upsertProfile,
   upsertProject,
 } from './src/server/projectStore.ts';
 import {
@@ -31,7 +34,12 @@ async function startServer() {
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'atelier-modul-3d', timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      service: 'atelier-modul-3d',
+      storage: getStorageMode(),
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get('/api/suppliers/prices', async (req, res) => {
@@ -82,48 +90,99 @@ async function startServer() {
     res.json({ ...result, data: { ...updatedData, stores } });
   });
 
-  app.get('/api/projects', (req, res) => {
-    const ownerId = typeof req.query.ownerId === 'string' ? req.query.ownerId : undefined;
-    res.json({ projects: listProjects(ownerId) });
-  });
-
-  app.post('/api/projects', (req, res) => {
-    const project = req.body?.project as SavedProject | undefined;
-    if (!project || !project.id || !project.config || !Array.isArray(project.config.modules)) {
-      res.status(400).json({ error: 'Projet invalide' });
-      return;
+  app.get('/api/profiles', async (_req, res) => {
+    try {
+      const profiles = await listProfiles();
+      res.json({ profiles, storage: getStorageMode() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur lecture profils';
+      res.status(500).json({ error: message });
     }
-    const saved = upsertProject(project);
-    res.json({ project: saved });
   });
 
-  app.delete('/api/projects/:id', (req, res) => {
-    const deleted = deleteProjectById(req.params.id);
-    res.json({ deleted });
-  });
-
-  app.post('/api/shares', (req, res) => {
-    const { title, authorName, config, roomContext } = req.body ?? {};
-    if (!config || !Array.isArray(config.modules)) {
-      res.status(400).json({ error: 'Configuration partage invalide' });
-      return;
+  app.post('/api/profiles', async (req, res) => {
+    try {
+      const profile = req.body?.profile as AtelierUserProfile | undefined;
+      if (!profile || !profile.id || !profile.displayName) {
+        res.status(400).json({ error: 'Profil invalide' });
+        return;
+      }
+      const saved = await upsertProfile(profile);
+      res.json({ profile: saved, storage: getStorageMode() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur sauvegarde profil';
+      res.status(500).json({ error: message });
     }
-    const snapshot = createShareSnapshot({
-      title: typeof title === 'string' && title.trim() ? title.trim() : config.projectName || 'Projet partagé',
-      authorName: typeof authorName === 'string' && authorName.trim() ? authorName.trim() : 'Atelier Modul’3D',
-      config,
-      roomContext,
-    });
-    res.json({ snapshot });
   });
 
-  app.get('/api/shares/:shareId', (req, res) => {
-    const snap = getShareSnapshot(req.params.shareId);
-    if (!snap) {
-      res.status(404).json({ error: 'Lien de partage introuvable' });
-      return;
+  app.get('/api/projects', async (req, res) => {
+    try {
+      const ownerId = typeof req.query.ownerId === 'string' ? req.query.ownerId : undefined;
+      const projects = await listProjects(ownerId);
+      res.json({ projects, storage: getStorageMode() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur lecture projets';
+      res.status(500).json({ error: message });
     }
-    res.json({ snapshot: snap });
+  });
+
+  app.post('/api/projects', async (req, res) => {
+    try {
+      const project = req.body?.project as SavedProject | undefined;
+      if (!project || !project.id || !project.config || !Array.isArray(project.config.modules)) {
+        res.status(400).json({ error: 'Projet invalide' });
+        return;
+      }
+      const saved = await upsertProject(project);
+      res.json({ project: saved, storage: getStorageMode() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur sauvegarde projet';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.delete('/api/projects/:id', async (req, res) => {
+    try {
+      const deleted = await deleteProjectById(req.params.id);
+      res.json({ deleted });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur suppression projet';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/shares', async (req, res) => {
+    try {
+      const { title, authorName, config, roomContext } = req.body ?? {};
+      if (!config || !Array.isArray(config.modules)) {
+        res.status(400).json({ error: 'Configuration partage invalide' });
+        return;
+      }
+      const snapshot = await createShareSnapshot({
+        title: typeof title === 'string' && title.trim() ? title.trim() : config.projectName || 'Projet partagé',
+        authorName: typeof authorName === 'string' && authorName.trim() ? authorName.trim() : 'Atelier Modul’3D',
+        config,
+        roomContext,
+      });
+      res.json({ snapshot });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur création lien partage';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/shares/:shareId', async (req, res) => {
+    try {
+      const snap = await getShareSnapshot(req.params.shareId);
+      if (!snap) {
+        res.status(404).json({ error: 'Lien de partage introuvable' });
+        return;
+      }
+      res.json({ snapshot: snap });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erreur récupération partage';
+      res.status(500).json({ error: message });
+    }
   });
 
   app.post('/api/estimate', async (req, res) => {

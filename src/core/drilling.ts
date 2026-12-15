@@ -222,3 +222,129 @@ export function generate1To1DrillingSvg(
 ${items.join('\n')}
 </svg>`;
 }
+
+export interface DrillingBookletPage {
+  pageNumber: number;
+  title: string;
+  subtitle: string;
+  moduleId: string;
+  spliceMark?: 'Repère A (Bas)' | 'Repère B (Haut)';
+  svg: string;
+}
+
+/**
+ * Generates a full multi-page A4 1:1 drilling booklet covering all modules
+ * with A/B splice alignment marks for panels taller than one A4 sheet (> 297 mm).
+ */
+export function generateAllDrillingTemplatePages(config: FurnitureConfig): DrillingBookletPage[] {
+  const plans = computeModuleDrillingPlans(config);
+  const pages: DrillingBookletPage[] = [];
+  let pageCounter = 1;
+
+  for (const plan of plans) {
+    const needsSplice = plan.heightMm > 297;
+
+    // Page A: Lower / Base System 32 + Dowels + Optional Repère A
+    pages.push({
+      pageNumber: pageCounter++,
+      title: `${plan.moduleName} — Joues Système 32 & Tourillons${needsSplice ? ' (Feuille 1/2)' : ''}`,
+      subtitle: `${plan.widthMm} × ${plan.heightMm} × ${plan.depthMm} mm · Raccord A`,
+      moduleId: plan.moduleId,
+      spliceMark: needsSplice ? 'Repère A (Bas)' : undefined,
+      svg: buildSpliceCheekPageSvg(plan, config.visibleThicknessMm, 'A', needsSplice),
+    });
+
+    // Page B: Upper splice sheet for tall modules (> 297 mm)
+    if (needsSplice) {
+      pages.push({
+        pageNumber: pageCounter++,
+        title: `${plan.moduleName} — Joues Partie Haute (Feuille 2/2)`,
+        subtitle: `Aligner Repère B sur Repère A (+224 mm) · Hauteur totale ${plan.heightMm} mm`,
+        moduleId: plan.moduleId,
+        spliceMark: 'Repère B (Haut)',
+        svg: buildSpliceCheekPageSvg(plan, config.visibleThicknessMm, 'B', true),
+      });
+    }
+
+    // Hinge page when module has hinges
+    if (plan.hingeCups.length > 0) {
+      pages.push({
+        pageNumber: pageCounter++,
+        title: `${plan.moduleName} — Charnières Ø35 mm & Embase 32 mm`,
+        subtitle: `${plan.hingeCups.length / 3} boîtier(s) · K=5 mm (centre à 22,5 mm du chant)`,
+        moduleId: plan.moduleId,
+        svg: generate1To1DrillingSvg(plan, 'hinge_35', config.frontThicknessMm),
+      });
+    }
+  }
+
+  return pages;
+}
+
+function buildSpliceCheekPageSvg(
+  plan: ModuleDrillingPlan,
+  thicknessMm: number,
+  half: 'A' | 'B',
+  needsSplice: boolean,
+): string {
+  const items: string[] = [];
+  items.push(`<rect x="5" y="5" width="200" height="287" fill="#ffffff" stroke="#18181b" stroke-width="0.4" />`);
+  items.push(
+    `<text x="12" y="16" font-family="sans-serif" font-size="4.6" font-weight="bold" fill="#18181b">LIVRET 1:1 — ${plan.moduleName.toUpperCase()} (${half === 'A' ? 'BAS / ORIGINE' : 'HAUT / RACCORD'})</text>`,
+  );
+  items.push(
+    `<text x="12" y="22" font-family="monospace" font-size="3" fill="#52525b">Imprimer 100% Echelle Reelle · Module ${plan.widthMm}x${plan.heightMm}x${plan.depthMm} mm · Epaisseur ${thicknessMm} mm</text>`,
+  );
+
+  // 100 mm calibration rule
+  items.push(`<rect x="12" y="26" width="100" height="5.5" fill="none" stroke="#dc2626" stroke-width="0.4" />`);
+  for (let t = 0; t <= 100; t += 10) {
+    items.push(`<line x1="${12 + t}" y1="26" x2="${12 + t}" y2="${26 + (t % 50 === 0 ? 5.5 : 3)}" stroke="#dc2626" stroke-width="0.3" />`);
+  }
+  items.push(`<text x="115" y="30" font-family="monospace" font-size="2.9" font-weight="bold" fill="#dc2626">TEST 100 mm</text>`);
+
+  const ox = 25;
+  const oy = 46;
+  const stripH = 224;
+
+  // 1:1 cheek panel sample
+  items.push(`<rect x="${ox}" y="${oy}" width="150" height="${stripH}" fill="#fafafa" stroke="#18181b" stroke-width="0.6" />`);
+  items.push(`<line x1="${ox + 37}" y1="${oy}" x2="${ox + 37}" y2="${oy + stripH}" stroke="#1d4ed8" stroke-width="0.3" stroke-dasharray="2 2" />`);
+
+  // System 32 vertical holes
+  const baseOffset = half === 'A' ? 0 : 224;
+  for (let i = 0; i < 6; i++) {
+    const hy = oy + 32 + i * 32;
+    const hx = ox + 37;
+    items.push(`<circle cx="${hx}" cy="${hy}" r="2.5" fill="#fef3c7" stroke="#18181b" stroke-width="0.45" />`);
+    items.push(`<line x1="${hx - 4.5}" y1="${hy}" x2="${hx + 4.5}" y2="${hy}" stroke="#dc2626" stroke-width="0.25" />`);
+    items.push(`<line x1="${hx}" y1="${hy - 4.5}" x2="${hx}" y2="${hy + 4.5}" stroke="#dc2626" stroke-width="0.25" />`);
+    items.push(`<text x="${hx + 8}" y="${hy + 1}" font-family="monospace" font-size="2.9" fill="#18181b">Ø5 · Y=${baseOffset + 64 + i * 32} mm (X=37)</text>`);
+  }
+
+  // Dowel row (top origin on A, bottom end on B)
+  const dowelY = half === 'A' ? oy + 13 : oy + stripH - 13;
+  for (const dx of [32, 84, 128]) {
+    items.push(`<circle cx="${ox + dx}" cy="${dowelY}" r="4" fill="#ffffff" stroke="#18181b" stroke-width="0.5" />`);
+    items.push(`<circle cx="${ox + dx}" cy="${dowelY}" r="0.7" fill="#dc2626" />`);
+  }
+  items.push(
+    `<text x="${ox + 4}" y="${half === 'A' ? dowelY - 6 : dowelY + 8}" font-family="monospace" font-size="2.8" fill="#18181b">Tourillons Ø8x30 mm (${half === 'A' ? 'Traverse basse' : 'Plateau haut'})</text>`,
+  );
+
+  // Splice alignment targets A/B along the shared seam (bottom of A <-> top of B)
+  if (needsSplice) {
+    const markY = half === 'A' ? oy + stripH : oy;
+    const labelY = half === 'A' ? markY + 5.5 : markY - 3;
+    const label = half === 'A' ? 'REPERE RACCORD A (COLLER ICI FEUILLE B)' : 'REPERE RACCORD B (SUPERPOSER SUR A)';
+    items.push(`<line x1="${ox - 6}" y1="${markY}" x2="${ox + 156}" y2="${markY}" stroke="#059669" stroke-width="0.5" stroke-dasharray="3 1.5" />`);
+    items.push(`<circle cx="${ox + 12}" cy="${markY}" r="3.2" fill="#ffffff" stroke="#059669" stroke-width="0.45" />`);
+    items.push(`<circle cx="${ox + 140}" cy="${markY}" r="3.2" fill="#ffffff" stroke="#059669" stroke-width="0.45" />`);
+    items.push(`<text x="${ox + 76}" y="${labelY}" text-anchor="middle" font-family="monospace" font-size="3" font-weight="bold" fill="#059669">${label}</text>`);
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+${items.join('\n')}
+</svg>`;
+}
