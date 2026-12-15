@@ -35,11 +35,4 @@ export async function generateUsdzBlob(furnitureGroup: THREE.Group): Promise<Blo
   return new Blob([arrayBuffer], { type: 'model/vnd.usdz+zip' });
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
+export { triggerBlobDownload } from '../lib/browserStorage';

@@ -1,5 +1,6 @@
 import { getEffectiveModuleDims, hingesPerDoor } from './engine.ts';
 import type { FurnitureConfig } from './types.ts';
+import { escapeHtml } from './escape.ts';
 
 /** Positions des charnières : à 100 mm des bords, les autres réparties régulièrement. */
 function evenlySpacedHinges(doorHeightMm: number): number[] {
@@ -134,7 +135,7 @@ export function generate1To1DrillingSvg(
   // A4 frame 210 x 297 mm
   items.push(`<rect x="5" y="5" width="200" height="287" fill="#ffffff" stroke="#18181b" stroke-width="0.4" />`);
   items.push(
-    `<text x="12" y="16" font-family="sans-serif" font-size="4.8" font-weight="bold" fill="#18181b">GABARIT PERCAGE 1:1 — ${plan.moduleName.toUpperCase()}</text>`,
+    `<text x="12" y="16" font-family="sans-serif" font-size="4.8" font-weight="bold" fill="#18181b">GABARIT PERCAGE 1:1 — ${escapeHtml(plan.moduleName.toUpperCase())}</text>`,
   );
   items.push(
     `<text x="12" y="22" font-family="monospace" font-size="3.2" fill="#52525b">Imprimer a ECHELLE 100% (Taille reelle / Sans ajustement) · Epaisseur ${thicknessMm} mm</text>`,
@@ -296,7 +297,7 @@ function buildSpliceCheekPageSvg(
   const items: string[] = [];
   items.push(`<rect x="5" y="5" width="200" height="287" fill="#ffffff" stroke="#18181b" stroke-width="0.4" />`);
   items.push(
-    `<text x="12" y="16" font-family="sans-serif" font-size="4.6" font-weight="bold" fill="#18181b">LIVRET 1:1 — ${plan.moduleName.toUpperCase()} (${half === 'A' ? 'BAS / ORIGINE' : 'HAUT / RACCORD'})</text>`,
+    `<text x="12" y="16" font-family="sans-serif" font-size="4.6" font-weight="bold" fill="#18181b">LIVRET 1:1 — ${escapeHtml(plan.moduleName.toUpperCase())} (${half === 'A' ? 'BAS / ORIGINE' : 'HAUT / RACCORD'})</text>`,
   );
   items.push(
     `<text x="12" y="22" font-family="monospace" font-size="3" fill="#52525b">Imprimer 100% Echelle Reelle · Module ${plan.widthMm}x${plan.heightMm}x${plan.depthMm} mm · Epaisseur ${thicknessMm} mm</text>`,

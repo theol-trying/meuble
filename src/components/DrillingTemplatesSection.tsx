@@ -7,6 +7,7 @@ import {
   type DrillingTemplateKind,
 } from '../core/drilling';
 import type { FurnitureConfig } from '../core/types';
+import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface DrillingTemplatesSectionProps {
   config: FurnitureConfig;
@@ -64,12 +65,7 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
 
   const downloadSvgTemplate = () => {
     const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `gabarit-1-1-${templateKind}-${activePlan.moduleId}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `gabarit-1-1-${templateKind}-${activePlan.moduleId}.svg`);
   };
 
   const print1To1Pdf = (useBooklet = false) => {

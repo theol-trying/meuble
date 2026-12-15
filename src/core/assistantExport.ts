@@ -1,4 +1,5 @@
 import type { CostBreakdown, CutPiece, FurnitureConfig } from './types.ts';
+import { csvCell, escapeHtml, plainField } from './escape.ts';
 
 export type OrderAssistantTarget = 'ilicut' | 'tosize' | 'boutique_bois' | 'gsb_counter';
 
@@ -12,7 +13,7 @@ export function formatForIlicut(cutList: CutPiece[], config: FurnitureConfig): s
         : 'ABS assorti';
   const rows = cutList.map(
     (p) =>
-      `${p.code} ${p.partName};${p.lengthMm};${p.widthMm};${p.thicknessMm};${p.qty};${p.materialName};${p.edgeBandingMeters > 0 ? edgeLabel : 'Aucun'}`,
+      `${csvCell(`${p.code} ${p.partName}`)};${p.lengthMm};${p.widthMm};${p.thicknessMm};${p.qty};${p.materialName};${p.edgeBandingMeters > 0 ? edgeLabel : 'Aucun'}`,
   );
   return [header, ...rows].join('\n');
 }
@@ -26,7 +27,7 @@ export function formatForTosize(cutList: CutPiece[], config: FurnitureConfig): s
           ? 'Brut (chanfrein léger)'
           : 'Chant avant plaqué'
         : 'Brut';
-    return `${p.code} - ${p.partName}\t${p.lengthMm}\t${p.widthMm}\t${p.thicknessMm}\t${p.qty}\t${p.materialName}\t${edge}`;
+    return `${plainField(`${p.code} - ${p.partName}`)}\t${p.lengthMm}\t${p.widthMm}\t${p.thicknessMm}\t${p.qty}\t${plainField(p.materialName)}\t${edge}`;
   });
   return [header, ...rows].join('\n');
 }
@@ -35,7 +36,7 @@ export function formatForBoutiqueDuBois(cutList: CutPiece[], config: FurnitureCo
   const header = 'Code | Panneau | Essence / Support | Dimensions L × l × ép (mm) | Qté | Chants';
   const rows = cutList.map(
     (p) =>
-      `${p.code} | ${p.partName} | ${p.materialName} | ${p.lengthMm} × ${p.widthMm} × ${p.thicknessMm} | ${p.qty} | ${
+      `${plainField(p.code, '|')} | ${plainField(p.partName, '|')} | ${plainField(p.materialName, '|')} | ${p.lengthMm} × ${p.widthMm} × ${p.thicknessMm} | ${p.qty} | ${
         p.edgeBandingMeters > 0 ? `${p.edgeBandingMeters.toFixed(1)} ml (${config.edgeBanding})` : 'Brut'
       }`,
   );
@@ -53,9 +54,9 @@ export function formatForGsbCounterHtml(
     .map(
       (p) => `
       <tr>
-        <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;font-weight:bold;">${p.code}</td>
-        <td style="padding:6px 8px;border:1px solid #d4d4d8;">${p.partName}<br/><small style="color:#71717a;">${p.moduleName}</small></td>
-        <td style="padding:6px 8px;border:1px solid #d4d4d8;">${p.materialName} (${p.thicknessMm} mm)</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;font-weight:bold;">${escapeHtml(p.code)}</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;">${escapeHtml(p.partName)}<br/><small style="color:#71717a;">${escapeHtml(p.moduleName)}</small></td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;">${escapeHtml(p.materialName)} (${p.thicknessMm} mm)</td>
         <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;">${p.lengthMm} × ${p.widthMm} mm</td>
         <td style="padding:6px 8px;border:1px solid #d4d4d8;text-align:center;font-weight:bold;">${p.qty}</td>
         <td style="padding:6px 8px;border:1px solid #d4d4d8;text-align:center;">[ &nbsp; ]</td>
@@ -67,13 +68,13 @@ export function formatForGsbCounterHtml(
 <html lang="fr">
 <head>
 <meta charset="utf-8" />
-<title>Bon de découpe — ${config.projectName}</title>
+<title>Bon de découpe — ${escapeHtml(config.projectName)}</title>
 </head>
 <body style="font-family:sans-serif;color:#18181b;padding:24px;max-width:920px;margin:0 auto;">
   <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #18181b;padding-bottom:12px;margin-bottom:16px;">
     <div>
-      <h1 style="margin:0;font-size:20px;">BON DE DÉCOUPE ATELIER — COMPTOIR ${supplierName.toUpperCase()}</h1>
-      <p style="margin:4px 0 0;color:#52525b;font-size:13px;">Projet : <strong>${config.projectName}</strong> · Trait de scie : ${config.sawKerfMm} mm · Chants : ${config.edgeBanding}</p>
+      <h1 style="margin:0;font-size:20px;">BON DE DÉCOUPE ATELIER — COMPTOIR ${escapeHtml(supplierName.toUpperCase())}</h1>
+      <p style="margin:4px 0 0;color:#52525b;font-size:13px;">Projet : <strong>${escapeHtml(config.projectName)}</strong> · Trait de scie : ${config.sawKerfMm} mm · Chants : ${config.edgeBanding}</p>
     </div>
     <div style="text-align:right;font-size:12px;">
       <div><strong>${cost.boardsCount} panneaux</strong> estimés · <strong>${totalPieces} pièces</strong></div>

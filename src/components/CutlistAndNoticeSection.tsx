@@ -10,6 +10,8 @@ import {
 } from '../core/workshopLabels';
 import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
 import { IkeaStepIllustration, type IkeaStepId } from './IkeaNoticeIllustrations';
+import { escapeHtml } from '../core/escape';
+import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface CutlistAndNoticeSectionProps {
   config: FurnitureConfig;
@@ -120,23 +122,13 @@ export function CutlistAndNoticeSection({
       '\n',
     );
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `commande-decoupe-${totalW}mm.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `commande-decoupe-${totalW}mm.csv`);
   };
 
   const downloadJson = () => {
     const payload = JSON.stringify({ config, cutList, cost, hardwareBom: bom }, null, 2);
     const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `projet-meuble-${totalW}mm.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `projet-meuble-${totalW}mm.json`);
   };
 
   const downloadStandaloneNoticeHtml = () => {
@@ -149,7 +141,7 @@ export function CutlistAndNoticeSection({
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <title>Notice de montage — ${config.projectName}</title>
+  <title>Notice de montage — ${escapeHtml(config.projectName)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; color: #18181b; background: #ffffff; margin: 24px auto; max-width: 1020px; padding: 0 20px; line-height: 1.45; }
     h1, h2, h3, h4 { margin: 0 0 8px 0; }
@@ -171,12 +163,7 @@ export function CutlistAndNoticeSection({
 </html>`;
 
     const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `notice-montage-${totalW}mm.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `notice-montage-${totalW}mm.html`);
   };
 
   const visMat = MATERIALS_CATALOG[config.visibleMaterialId];
@@ -310,12 +297,7 @@ export function CutlistAndNoticeSection({
   const downloadWorkshopLabelsHtml = () => {
     const html = generateWorkshopLabelsHtml(config, workshopLabels);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `etiquettes-atelier-qr-${totalW}mm.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `etiquettes-atelier-qr-${totalW}mm.html`);
   };
 
   return (

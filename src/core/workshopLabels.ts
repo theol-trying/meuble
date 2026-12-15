@@ -1,5 +1,6 @@
 import { isMaterialGrained } from './nesting.ts';
 import type { BoardLayout, CutPiece, FurnitureConfig } from './types.ts';
+import { escapeHtml } from './escape.ts';
 
 // --- Standard ISO-18004 QR Code Generator (Byte mode, ECC Level L, Versions 2 / 3 / 4) ---
 
@@ -257,7 +258,7 @@ export function buildWorkshopLabels(
   config: FurnitureConfig,
   cutList: CutPiece[],
   nestingBoards: BoardLayout[],
-  baseUrl = 'https://atelier-modul3d.app',
+  baseUrl = 'https://meuble-3ii0.onrender.com',
 ): WorkshopLabelItem[] {
   const boardMap = new Map<string, number>();
   for (const b of nestingBoards) {
@@ -319,15 +320,15 @@ export function generateWorkshopLabelsHtml(config: FurnitureConfig, labels: Work
       return `<div class="lbl">
         <div class="lbl-head">
           <div>
-            <div class="code">${lb.uid} <span class="badge">Panneau #${lb.boardNumber}</span></div>
-            <div class="mod">${lb.moduleName} — ${lb.partName}</div>
+            <div class="code">${escapeHtml(lb.uid)} <span class="badge">Panneau #${lb.boardNumber}</span></div>
+            <div class="mod">${escapeHtml(lb.moduleName)} — ${escapeHtml(lb.partName)}</div>
           </div>
           <div class="step">Étape ${lb.assemblyStep}</div>
         </div>
         <div class="lbl-body">
           <div class="meta">
             <div class="dims">${lb.dimsLabel} · Ep. ${lb.thicknessMm} mm</div>
-            <div class="mat">${lb.materialName}</div>
+            <div class="mat">${escapeHtml(lb.materialName)}</div>
             <div class="grain">${lb.grainDirection === 'horizontal' ? '→ Sens du fil imposé' : '↻ Orientation libre'}</div>
             ${lb.bevelNote ? `<div class="bevel">${lb.bevelNote}</div>` : ''}
             <div class="edge-box">
@@ -351,7 +352,7 @@ export function generateWorkshopLabelsHtml(config: FurnitureConfig, labels: Work
 <html lang="fr">
 <head>
   <meta charset="utf-8" />
-  <title>Étiquettes Atelier QR — ${config.projectName}</title>
+  <title>Étiquettes Atelier QR — ${escapeHtml(config.projectName)}</title>
   <style>
     body { font-family: system-ui, sans-serif; margin: 16px; color: #18181b; }
     h1 { font-size: 16px; margin-bottom: 4px; }
@@ -372,7 +373,7 @@ export function generateWorkshopLabelsHtml(config: FurnitureConfig, labels: Work
   </style>
 </head>
 <body>
-  <h1>Planche d'étiquettes d'atelier — ${config.projectName}</h1>
+  <h1>Planche d'étiquettes d'atelier — ${escapeHtml(config.projectName)}</h1>
   <p class="sub">${labels.length} étiquettes à coller après découpe · QR code relié directement aux étapes de la notice.</p>
   <div class="grid">${cards}</div>
 </body>

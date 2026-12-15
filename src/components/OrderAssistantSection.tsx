@@ -9,6 +9,7 @@ import {
 } from '../core/assistantExport';
 import { computeConsumablesBom } from '../core/engine';
 import type { CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
+import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface OrderAssistantSectionProps {
   config: FurnitureConfig;
@@ -58,12 +59,7 @@ export function OrderAssistantSection({
   const handleDownloadCounterHtml = () => {
     const html = formatForGsbCounterHtml(config, cutList, cost, supplierName);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `bon-decoupe-${config.selectedSupplier}-${config.totalWidthMm}mm.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `bon-decoupe-${config.selectedSupplier}-${config.totalWidthMm}mm.html`);
   };
 
   const handlePrintCounter = () => {

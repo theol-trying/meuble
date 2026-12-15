@@ -27,6 +27,7 @@ import type {
   PlacedCutPiece,
   SupplierProfile,
 } from '../core/types';
+import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface InteractiveNestingBoardProps {
   config: FurnitureConfig;
@@ -160,34 +161,19 @@ export function InteractiveNestingBoard({
   const handleExportSvg = () => {
     const svg = generateNestingSvg(boards, config.sawKerfMm);
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `calepinage-cnc-${config.totalWidthMm}mm.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `calepinage-cnc-${config.totalWidthMm}mm.svg`);
   };
 
   const handleExportDxf = () => {
     const dxf = generateNestingDxf(boards);
     const blob = new Blob([dxf], { type: 'application/dxf;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `calepinage-cnc-${config.totalWidthMm}mm.dxf`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `calepinage-cnc-${config.totalWidthMm}mm.dxf`);
   };
 
   const handleExportGcode = () => {
     const nc = generateNestingGcode(boards, config.sawKerfMm);
     const blob = new Blob([nc], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `usinage-cnc-${config.totalWidthMm}mm.nc`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `usinage-cnc-${config.totalWidthMm}mm.nc`);
   };
 
   const startDrag = (

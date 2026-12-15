@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { CutlistAndNoticeSection } from './components/CutlistAndNoticeSection';
 import { DimensionsTab } from './components/DimensionsTab';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { DrillingTemplatesSection } from './components/DrillingTemplatesSection';
 import { InteractiveNestingBoard } from './components/InteractiveNestingBoard';
 import { MaterialsStylesTab } from './components/MaterialsStylesTab';
@@ -834,6 +835,7 @@ export default function App() {
             className={`${is3dFullscreen ? 'xl:col-span-12 min-h-[78vh]' : 'xl:col-span-7 min-h-[480px] xl:min-h-[680px]'} flex flex-col gap-4`}
           >
             <div className="flex-1 flex flex-col">
+              <ErrorBoundary scope="scene">
               <Suspense
                 fallback={
                   <div className="flex-1 min-h-[460px] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-center text-xs text-zinc-500">
@@ -859,6 +861,7 @@ export default function App() {
                   }}
                 />
               </Suspense>
+              </ErrorBoundary>
             </div>
 
             <RoomAndArBar

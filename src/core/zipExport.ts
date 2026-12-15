@@ -9,6 +9,7 @@ import { computeConsumablesBom, computeHardwareBom } from './engine.ts';
 import { generateNestingDxf, generateNestingGcode, generateNestingSvg } from './nesting.ts';
 import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from './types.ts';
 import { buildWorkshopLabels, generateWorkshopLabelsHtml } from './workshopLabels.ts';
+import { csvCell, escapeHtml } from './escape.ts';
 
 export interface ZipEntryInput {
   path: string;
@@ -124,15 +125,15 @@ function buildCutlistCsv(cutList: CutPiece[], config: FurnitureConfig, cost: Cos
     [
       'PANNEAU',
       r.code,
-      `"${r.moduleName}"`,
-      `"${r.partName}"`,
-      `"${r.materialName}"`,
+      csvCell(r.moduleName),
+      csvCell(r.partName),
+      csvCell(r.materialName),
       r.qty,
       r.lengthMm,
       r.widthMm,
       r.thicknessMm,
       r.edgeBandingMeters.toFixed(2),
-      `"${r.note}"`,
+      csvCell(r.note),
     ].join(';'),
   );
   const hwRows = bom.items.map((item) =>
@@ -140,14 +141,14 @@ function buildCutlistCsv(cutList: CutPiece[], config: FurnitureConfig, cost: Cos
       'QUINCAILLERIE',
       item.id.toUpperCase(),
       'ATELIER',
-      `"${item.label}"`,
-      `"${item.spec}"`,
+      csvCell(item.label),
+      csvCell(item.spec),
       item.qty,
       '-',
       '-',
       '-',
       '-',
-      `"${item.unit}"`,
+      csvCell(item.unit),
     ].join(';'),
   );
   return '\uFEFF' + [header, ...pieceRows, ...hwRows].join('\n');
@@ -156,15 +157,15 @@ function buildCutlistCsv(cutList: CutPiece[], config: FurnitureConfig, cost: Cos
 function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], cost: CostBreakdown): string {
   const bom = computeHardwareBom(config, cutList, cost);
   const consumables = computeConsumablesBom(config, cutList, cost);
-  const toolsHtml = bom.tools.map((t) => `<li>${t}</li>`).join('');
+  const toolsHtml = bom.tools.map((t) => `<li>${escapeHtml(t)}</li>`).join('');
   const hwHtml = bom.items
-    .map((i) => `<tr><td>${i.label}</td><td>${i.spec}</td><td style="text-align:right;font-family:monospace;"><strong>${i.qty} ${i.unit}</strong></td></tr>`)
+    .map((i) => `<tr><td>${escapeHtml(i.label)}</td><td>${escapeHtml(i.spec)}</td><td style="text-align:right;font-family:monospace;"><strong>${i.qty} ${i.unit}</strong></td></tr>`)
     .join('');
   return `<!doctype html>
 <html lang="fr">
-<head><meta charset="utf-8" /><title>Notice Atelier — ${config.projectName}</title></head>
+<head><meta charset="utf-8" /><title>Notice Atelier — ${escapeHtml(config.projectName)}</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#18181b;">
-  <h1 style="margin:0 0 6px;">Notice &amp; Inventaire Atelier — ${config.projectName}</h1>
+  <h1 style="margin:0 0 6px;">Notice &amp; Inventaire Atelier — ${escapeHtml(config.projectName)}</h1>
   <p style="color:#52525b;font-size:13px;">${bom.totalBoards} panneaux · ${bom.totalCutPieces} pièces · Masse estimée ${cost.estimatedWeightKg} kg · Total estimé ${cost.totalProjectEur.toFixed(2)} € TTC</p>
   <h2>Outillage requis</h2>
   <ul>${toolsHtml}</ul>
