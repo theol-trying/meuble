@@ -45,6 +45,7 @@ import type {
 import { useConfigHistory } from './hooks/useConfigHistory';
 import { usePriceOverrides } from './hooks/usePriceOverrides';
 import { useProjectLibrary, useServerHealth } from './hooks/useProjectLibrary';
+import { apiUrl, fetchWithWakeRetry, ServerUnreachableError, WAKE_RETRY_STATUSES } from './lib/apiBase';
 import {
   randomHexId,
   readJson,
@@ -178,7 +179,10 @@ export default function App() {
 
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
-  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<{ message: string; canRetry: boolean } | null>(null);
+  // Lien ?s= en cours d'ouverture ; 'waking' quand le serveur tarde (réveil sur l'offre gratuite de Render).
+  const [shareLoading, setShareLoading] = useState<'loading' | 'waking' | null>(null);
+  const shareLoadAbortRef = useRef<AbortController | null>(null);
 
   // Persist local config (only when not viewing a read-only external share)
   useEffect(() => {
@@ -197,11 +201,21 @@ export default function App() {
     const loc = readShareLocation(window.location);
     if (!loc.serverId && !loc.hashPayload && !loc.legacyPayload) return;
     let cancelled = false;
+    const controller = new AbortController();
+    shareLoadAbortRef.current = controller;
 
-    const fetchServerShare = async (id: string): Promise<SharedProjectSnapshot | null> => {
+    // Serveur peut-être endormi : jusqu'à ~70 s de patience, la page reste utilisable pendant ce temps.
+    const fetchServerShare = async (id: string): Promise<SharedProjectSnapshot | 'introuvable' | 'injoignable'> => {
+      setShareLoading('loading');
+      const wakeTimer = window.setTimeout(() => setShareLoading('waking'), 2500);
       try {
-        const res = await fetch(`/api/shares/${encodeURIComponent(id)}`);
-        if (!res.ok) return null;
+        const res = await fetchWithWakeRetry(apiUrl(`/api/shares/${encodeURIComponent(id)}`), {}, {
+          budgetMs: 70_000,
+          signal: controller.signal,
+          onRetry: () => setShareLoading('waking'),
+        });
+        if (WAKE_RETRY_STATUSES.has(res.status) || res.status === 429) return 'injoignable';
+        if (!res.ok) return 'introuvable';
         const payload = (await res.json()) as { snapshot?: unknown };
         const snap = payload.snapshot as Partial<SharedProjectSnapshot> | undefined;
         const project = normalizeSavedProject({
@@ -210,7 +224,7 @@ export default function App() {
           config: snap?.config,
           roomContext: snap?.roomContext,
         });
-        if (!snap || !project) return null;
+        if (!snap || !project) return 'introuvable';
         return {
           shareId: id,
           title: project.name,
@@ -220,19 +234,38 @@ export default function App() {
           config: project.config,
           roomContext: project.roomContext,
         };
-      } catch {
-        return null;
+      } catch (err) {
+        return err instanceof ServerUnreachableError ? 'injoignable' : 'introuvable';
+      } finally {
+        window.clearTimeout(wakeTimer);
+        if (!cancelled) setShareLoading(null);
       }
     };
 
     const load = async () => {
       let snap: SharedProjectSnapshot | null = null;
+      let serverFailure: 'introuvable' | 'injoignable' | null = null;
       if (loc.hashPayload) snap = await decodeSharePayload(loc.hashPayload);
-      if (!snap && loc.serverId) snap = await fetchServerShare(loc.serverId);
+      if (!snap && loc.serverId) {
+        const result = await fetchServerShare(loc.serverId);
+        if (typeof result === 'string') serverFailure = result;
+        else snap = result;
+      }
       if (!snap && loc.legacyPayload) snap = decodeLegacyPayload(loc.legacyPayload, loc.serverId ?? 'lien');
-      if (cancelled) return;
+      if (cancelled || controller.signal.aborted) return;
       if (!snap) {
-        setShareError('Ce lien de partage est illisible ou a expiré : votre propre projet est affiché à la place.');
+        setShareError(
+          serverFailure === 'injoignable'
+            ? {
+                message:
+                  'Le serveur ne répond pas encore (réveil plus long que prévu) : réessayez dans un instant. Votre propre projet est affiché en attendant.',
+                canRetry: true,
+              }
+            : {
+                message: 'Ce lien de partage est illisible ou a expiré : votre propre projet est affiché à la place.',
+                canRetry: false,
+              },
+        );
         return;
       }
       setSharedSnapshot(snap);
@@ -245,8 +278,15 @@ export default function App() {
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, []);
+
+  /** Abandonne l'ouverture d'un lien ?s= encore en attente du serveur. */
+  const cancelShareLoad = () => {
+    shareLoadAbortRef.current?.abort();
+    setShareLoading(null);
+  };
 
   // Keyboard Undo / Redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
   useEffect(() => {
@@ -478,6 +518,7 @@ export default function App() {
   };
 
   const handleLoadProject = (proj: SavedProject) => {
+    cancelShareLoad();
     setSharedSnapshot(null);
     setShareError(null);
     if (window.location.search || window.location.hash) {
@@ -510,11 +551,12 @@ export default function App() {
     };
     if (serverHealth.durable) {
       try {
-        const res = await fetch('/api/shares', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
+        // Attente courte : si le serveur s'est rendormi, le lien autonome est donné sans le faire patienter.
+        const res = await fetchWithWakeRetry(
+          apiUrl('/api/shares'),
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
+          { budgetMs: 10_000 },
+        );
         if (res.ok) {
           const data = (await res.json()) as { snapshot?: { shareId?: string } };
           if (data.snapshot?.shareId) return `${base}?s=${encodeURIComponent(data.snapshot.shareId)}`;
@@ -724,10 +766,42 @@ export default function App() {
         </div>
       </header>
 
+      {shareLoading && (
+        <div role="status" className="bg-sky-50 dark:bg-sky-950/40 border-b border-sky-200 dark:border-sky-900 px-4 sm:px-6 lg:px-8 py-2.5 no-print">
+          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3 text-xs text-sky-950 dark:text-sky-200">
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin" />
+              {shareLoading === 'waking'
+                ? 'Réveil du serveur… Le projet partagé s’ouvrira dès sa réponse (jusqu’à une minute) ; votre projet reste affiché en attendant.'
+                : 'Ouverture du projet partagé…'}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                cancelShareLoad();
+                window.history.replaceState({}, '', window.location.pathname);
+              }}
+              className="px-2.5 py-1 font-semibold rounded-md border border-sky-300 dark:border-sky-800 cursor-pointer"
+            >
+              Annuler
+            </button>
+          </div>
+        </div>
+      )}
+
       {shareError && (
         <div role="alert" className="bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-900 px-4 sm:px-6 lg:px-8 py-2.5 no-print">
           <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3 text-xs text-red-900 dark:text-red-200">
-            <span>{shareError}</span>
+            <span className="flex-1">{shareError.message}</span>
+            {shareError.canRetry && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-2.5 py-1 font-semibold rounded-md bg-red-900 text-white dark:bg-red-700 cursor-pointer shrink-0"
+              >
+                Réessayer
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
