@@ -43,6 +43,7 @@ export const ASSEMBLY_TIMES = {
   drawer: 50, // caisson (20) + coulisses (20) + façade alignée (10)
   hinge: 8, // cuvette Ø35, embase, montage
   doorAdjust: 10,
+  slidingKit: 45, // rails haut et bas, vantaux, réglage des galets
   strutOrStayPair: 20,
   handleOrLatch: 5,
   ledKit: 30,
@@ -110,6 +111,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
   let drawers = 0;
   let hinges = 0;
   let doors = 0;
+  let slidingKits = 0;
   let strutOrStayPairs = 0;
   let handlesAndLatches = 0;
   let ledKits = 0;
@@ -128,6 +130,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
     drawers += hw.slidePairs;
     hinges += hw.hinges;
     doors += hw.doors;
+    slidingKits += hw.slidingKits;
     strutOrStayPairs += hw.gasStrutPairs + hw.flapStayPairs;
     handlesAndLatches += hw.handles + hw.pushLatches;
     wallRails += hw.wallRails;
@@ -167,7 +170,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
     [
       'doors',
       'Portes, abattants & réglages',
-      hinges * T.hinge + doors * T.doorAdjust + strutOrStayPairs * T.strutOrStayPair,
+      hinges * T.hinge + doors * T.doorAdjust + strutOrStayPairs * T.strutOrStayPair + slidingKits * T.slidingKit,
     ],
     ['handles', 'Poignées & push-open', handlesAndLatches * T.handleOrLatch],
     ['led', 'Éclairage LED', ledKits * T.ledKit],

@@ -95,3 +95,16 @@ test('dossier ZIP : la notice affiche le temps de montage et le livret le gabari
   assert.ok(text.includes('Vis d’assemblage confirmat'));
   assert.ok(text.includes('VIS CONFIRMAT 7x50'));
 });
+
+test('portes coulissantes : la pose des rails compte dans l’étape des portes', () => {
+  const sansFacade = estimate((cfg) => {
+    cfg.modules = cfg.modules.slice(0, 1);
+    cfg.modules[0].exterior.frontType = 'niche';
+  });
+  const coulissant = estimate((cfg) => {
+    cfg.modules = cfg.modules.slice(0, 1);
+    cfg.modules[0].exterior.frontType = 'coulissantes';
+  });
+  assert.equal(stage(sansFacade, 'doors'), 0);
+  assert.ok(stage(coulissant, 'doors') >= 45);
+});

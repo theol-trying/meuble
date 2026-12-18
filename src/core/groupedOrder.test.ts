@@ -85,10 +85,10 @@ test('commande groupée : garantie groupé ≤ séparé sur des meubles de toute
   }
 });
 
-test('commande groupée : les chutes servent à un autre meuble (bibliothèque + dressing en chêne)', () => {
-  const order = buildGroupedOrder(COMBOS[1], SUPPLIERS_CATALOG.leroy_merlin, { kerfMm: 3 });
-  const chene = order.materials.find((m) => m.materialId === 'chene_massif');
-  assert.ok(chene && chene.shared && chene.groupedBoards < chene.separateBoards);
+test('commande groupée : les chutes servent à un autre meuble (deux dressings en mélaminé)', () => {
+  const order = buildGroupedOrder([asProject(dressing, 'p1'), asProject(dressing, 'p2')], SUPPLIERS_CATALOG.leroy_merlin, { kerfMm: 3 });
+  const melamine = order.materials.find((m) => m.materialId === 'melamine_blanc');
+  assert.ok(melamine && melamine.shared && melamine.groupedBoards < melamine.separateBoards);
   assert.ok(order.mixedBoardsCount > 0);
   assert.ok(order.boards.some((b) => b.projectPrefixes.join() === 'A,B'));
   assert.ok(order.grouped.woodEur < order.separate.woodEur);
@@ -135,7 +135,12 @@ test('commande groupée : quincaillerie, chants et finition = somme des projets'
   const supplier = SUPPLIERS_CATALOG.bricoman;
   const order = buildGroupedOrder(projects, supplier, { kerfMm: 3 });
 
-  const costs = projects.map((p) => calculateProjectCost(p.config, buildCutList(p.config), supplier));
+  // Chaque meuble chiffré seul, avec le même verrouillage du fil que la commande groupée.
+  const costs = projects.map((p) => {
+    const cutList = buildCutList(p.config);
+    const boards = computeInteractiveNesting(p.config, cutList, supplier, { grainLockByZone: DEFAULT_GRAIN_LOCK, overrides: {} });
+    return calculateProjectCost(p.config, cutList, supplier, undefined, boards);
+  });
   assert.equal(order.grouped.hardwareEur, round2(costs.reduce((acc, c) => acc + c.hardwareEur, 0)));
   assert.equal(order.grouped.edgeBandingEur, round2(costs.reduce((acc, c) => acc + c.edgeBandingEur, 0)));
   assert.equal(order.grouped.finishEur, round2(costs.reduce((acc, c) => acc + c.finishEur, 0)));

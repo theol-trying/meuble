@@ -4,8 +4,7 @@
 import { formatForBoutiqueDuBois, formatForIlicut, formatForTosize } from './assistantExport.ts';
 import { buildCutList, calculateProjectCost, computeHardwareBom, createDefaultConfig } from './engine.ts';
 import { csvCell, escapeHtml } from './escape.ts';
-import { MATERIALS_CATALOG } from './materials.ts';
-import { computeInteractiveNesting } from './nesting.ts';
+import { computeInteractiveNesting, isMaterialGrained } from './nesting.ts';
 import type {
   BoardLayout,
   CostBreakdown,
@@ -144,12 +143,10 @@ function nestAndPrice(
   return { boards: layout, cost: calculateProjectCost(config, pieces, supplier, undefined, layout) };
 }
 
-/** La pièce doit-elle rester dans le fil ? Même règle que le calepinage d'un projet seul. */
-function isGrainLocked(config: FurnitureConfig, piece: CutPiece, lock: GrainLockByZone): boolean {
-  const mergeFront =
-    config.visibleMaterialId === config.frontMaterialId && config.visibleThicknessMm === config.frontThicknessMm;
-  const zone: Zone = mergeFront && piece.zone === 'front' ? 'visible' : piece.zone;
-  return lock[zone] && MATERIALS_CATALOG[piece.materialId].pattern !== 'matte_solid';
+/** La pièce doit-elle rester dans le fil ? Même règle que le calepinage d'un projet seul :
+ * verrou de sa propre zone et matériau veiné. */
+function isGrainLocked(piece: CutPiece, lock: GrainLockByZone): boolean {
+  return lock[piece.zone] && isMaterialGrained(piece.materialId);
 }
 
 const boardKey = (b: { materialId: MaterialId; thicknessMm: number }) => `${b.materialId}|${b.thicknessMm}`;
@@ -191,7 +188,7 @@ export function buildGroupedOrder(
   // lot « visible » (fil bloqué), les autres dans le lot « hidden » (rotation permise).
   const synthetic: FurnitureConfig = { ...(entries[0]?.config ?? createDefaultConfig()), sawKerfMm: kerfMm };
   const nestingInput: CutPiece[] = entries.flatMap((e) =>
-    e.pieces.map((p) => ({ ...p, zone: isGrainLocked(e.config, p, lock) ? ('visible' as const) : ('hidden' as const) })),
+    e.pieces.map((p) => ({ ...p, zone: isGrainLocked(p, lock) ? ('visible' as const) : ('hidden' as const) })),
   );
   const commonLock: GrainLockByZone = { visible: true, front: true, hidden: false };
   const merged = nestAndPrice(synthetic, nestingInput, supplier, commonLock);
