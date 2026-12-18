@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CloudOff,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Save,
   Share2,
+  ShoppingCart,
   Smartphone,
   Trash2,
   Upload,
@@ -17,8 +18,19 @@ import {
   X,
 } from 'lucide-react';
 import { getEffectiveModuleDims } from '../core/engine';
-import type { AtelierUserProfile, FurnitureConfig, ProjectCategory, SavedProject } from '../core/types';
+import type { GrainLockByZone } from '../core/groupedOrder';
+import type {
+  AtelierUserProfile,
+  FurnitureConfig,
+  ProjectCategory,
+  SavedProject,
+  SupplierId,
+  SupplierProfile,
+} from '../core/types';
 import type { SyncState } from '../hooks/useProjectLibrary';
+
+// Commande groupée : fenêtre chargée seulement quand on l'ouvre.
+const GroupedOrderModal = lazy(() => import('./GroupedOrderModal').then((m) => ({ default: m.GroupedOrderModal })));
 
 interface ProjectLibraryModalProps {
   open: boolean;
@@ -51,6 +63,10 @@ interface ProjectLibraryModalProps {
   onCreateShareLink: () => Promise<string>;
   onExportProjects: () => void;
   onImportProjects: (fileText: string) => { imported: number; rejected: number };
+  /** Fournisseurs avec les prix personnels de l'utilisateur (commande groupée). */
+  suppliers: Record<SupplierId, SupplierProfile>;
+  /** Sens du fil de l'onglet calepinage (commande groupée). */
+  grainLockByZone?: GrainLockByZone;
 }
 
 const CATEGORY_LABELS: Record<'all' | ProjectCategory, string> = {
@@ -93,6 +109,8 @@ export function ProjectLibraryModal({
   onCreateShareLink,
   onExportProjects,
   onImportProjects,
+  suppliers,
+  grainLockByZone,
 }: ProjectLibraryModalProps) {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ProjectCategory>('all');
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -110,6 +128,10 @@ export function ProjectLibraryModal({
   const [notice, setNotice] = useState<string | null>(null);
   const [codeDraft, setCodeDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Projets cochés pour une commande groupée (jamais les modèles de départ).
+  const [groupSelection, setGroupSelection] = useState<ReadonlySet<string>>(() => new Set());
+  const [groupedOpen, setGroupedOpen] = useState(false);
+  const groupedProjects = useMemo(() => projects.filter((p) => groupSelection.has(p.id)), [projects, groupSelection]);
 
   useEffect(() => {
     if (!open) return;
@@ -125,11 +147,12 @@ export function ProjectLibraryModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // Échap ferme d'abord la commande groupée, qui s'en charge elle-même.
+      if (e.key === 'Escape' && !groupedOpen) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, groupedOpen]);
 
   if (!open) return null;
 
@@ -202,9 +225,19 @@ export function ProjectLibraryModal({
           ? `Synchronisation en échec : ${syncState.message}`
           : 'Sauvegarde serveur disponible';
 
+  const toggleGroupSelection = (id: string) => {
+    setGroupSelection((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const renderCard = (proj: SavedProject, isPreset: boolean) => {
     const totalW = proj.config.modules.reduce((s, m) => s + getEffectiveModuleDims(m, proj.config).widthMm, 0);
     const isActive = proj.id === activeProjectId;
+    const isGrouped = !isPreset && groupSelection.has(proj.id);
     return (
       <div
         key={proj.id}
@@ -216,7 +249,18 @@ export function ProjectLibraryModal({
       >
         <div className="space-y-1">
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
+            {!isPreset && (
+              <input
+                type="checkbox"
+                checked={isGrouped}
+                onChange={() => toggleGroupSelection(proj.id)}
+                aria-label={`Ajouter « ${proj.name} » (${proj.variantLabel}) à la commande groupée`}
+                title="Ajouter à la commande groupée"
+                data-testid={`chk-group-${proj.id}`}
+                className="mt-0.5 w-3.5 h-3.5 shrink-0 accent-zinc-900 dark:accent-amber-500 cursor-pointer"
+              />
+            )}
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-bold text-zinc-950 dark:text-zinc-50 truncate">{proj.name}</div>
               {proj.description && (
                 <div className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2">{proj.description}</div>
@@ -620,6 +664,34 @@ export function ProjectLibraryModal({
                 ))}
               </div>
             </div>
+            {projects.length >= 2 && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span className="mr-auto">
+                  {groupedProjects.length < 2
+                    ? 'Cochez au moins deux projets pour les commander en une fois (débit et calepinage communs).'
+                    : `${groupedProjects.length} projets cochés : une seule liste de débit, les chutes de l’un servent aux autres.`}
+                </span>
+                {groupedProjects.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setGroupSelection(new Set())}
+                    className="px-2 py-1 font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
+                  >
+                    Tout décocher
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={groupedProjects.length < 2}
+                  onClick={() => setGroupedOpen(true)}
+                  data-testid="btn-grouped-order"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-zinc-900 dark:bg-amber-600 text-white rounded-lg hover:opacity-90 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <ShoppingCart className="w-3.5 h-3.5" />
+                  <span>Commande groupée ({groupedProjects.length})</span>
+                </button>
+              </div>
+            )}
             {filteredProjects.length === 0 ? (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Aucun projet enregistré{categoryFilter !== 'all' ? ' dans cette catégorie' : ''} pour l’instant.
@@ -637,6 +709,18 @@ export function ProjectLibraryModal({
           </div>
         </div>
       </div>
+      {groupedOpen && groupedProjects.length > 0 && (
+        <Suspense fallback={null}>
+          <GroupedOrderModal
+            projects={groupedProjects}
+            suppliers={suppliers}
+            defaultSupplierId={currentConfig.selectedSupplier}
+            kerfMm={currentConfig.sawKerfMm}
+            grainLockByZone={grainLockByZone}
+            onClose={() => setGroupedOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

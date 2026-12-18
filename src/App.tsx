@@ -1138,6 +1138,8 @@ export default function App() {
         onCreateShareLink={handleCreateShareLink}
         onExportProjects={handleExportProjects}
         onImportProjects={library.importProjects}
+        suppliers={suppliers}
+        grainLockByZone={grainLockByZone}
       />
       </Suspense>
       )}
