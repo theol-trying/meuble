@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Fullscreen, Home, Layers, Maximize2, Minimize2, Play, RotateCcw, Smartphone, Square, Sun } from 'lucide-react';
 import { getEffectiveModuleDims, getModuleSlopeHeights } from '../core/engine';
+import { SLIDING_OVERLAP_MM, SLIDING_RAIL_CLEARANCE_MM, slidingTrackDepthMm } from '../core/slidingDoors';
 import type { FloorStyle, FurnitureConfig, MaterialId, ModuleConfig, RoomContextConfig } from '../core/types';
 import { generateGlbBlob, generateUsdzBlob } from './exporters';
 import {
@@ -41,7 +42,7 @@ interface FurnitureSceneProps {
 
 interface AnimatedPivot {
   moduleId: string;
-  kind: 'hinge_left' | 'hinge_right' | 'lid_up' | 'flap_down' | 'drawer';
+  kind: 'hinge_left' | 'hinge_right' | 'lid_up' | 'flap_down' | 'drawer' | 'slide';
   object: THREE.Object3D;
   basePos: THREE.Vector3;
   travelMeters: number;
@@ -1018,8 +1019,11 @@ export function FurnitureScene({
 
           const isCoff = mod.exterior.frontType === 'coffre' && !slope.isSloped;
           const isOpen = mod.exterior.frontType === 'niche';
-          const carcassD = isCoff || isOpen ? d : Math.max(0.18, d - tFront - gap);
-          const carcassZOffset = isCoff || isOpen ? 0 : -(tFront + gap) / 2;
+          const isSliding = mod.exterior.frontType === 'coulissantes';
+          const carcassD = isCoff || isOpen || isSliding ? d : Math.max(0.18, d - tFront - gap);
+          const carcassZOffset = isCoff || isOpen || isSliding ? 0 : -(tFront + gap) / 2;
+          // Coulissantes : double rail encastré à l'avant, l'aménagement intérieur recule d'autant.
+          const railD = isSliding ? slidingTrackDepthMm(cfg.frontThicknessMm) * MM : 0;
           const innerW = Math.max(0.08, w - 2 * tVis);
           const innerH = Math.max(0.08, minH - (isCoff ? tFront + tHid : tVis + tHid));
 
@@ -1116,8 +1120,8 @@ export function FurnitureScene({
             const frac = (dv + 1) / (divs + 1);
             const hAtDiv = leftH + (rightH - leftH) * frac;
             const divH = Math.max(0.08, hAtDiv - tVis - tHid);
-            const divMesh = makePanelBox(tHid, divH, carcassD - 0.02, cfg.hiddenMaterialId, hidMat, true);
-            divMesh.position.set((frac - 0.5) * innerW, -h / 2 + tHid + divH / 2, carcassZOffset);
+            const divMesh = makePanelBox(tHid, divH, carcassD - railD - 0.02, cfg.hiddenMaterialId, hidMat, true);
+            divMesh.position.set((frac - 0.5) * innerW, -h / 2 + tHid + divH / 2, carcassZOffset - railD / 2);
             modGroup.add(divMesh);
           }
 
@@ -1132,16 +1136,16 @@ export function FurnitureScene({
             const sy = -h / 2 + tHid + ((sh + 1) / (shelves + 1)) * innerH;
             for (let b = 0; b < bayCount; b++) {
               const bx = -innerW / 2 + ((b + 0.5) / bayCount) * innerW;
-              const shelf = makePanelBox(bayW, shelfT, carcassD - 0.025, shelfMatId, shelfMat, false);
-              shelf.position.set(bx, sy, carcassZOffset - 0.006);
+              const shelf = makePanelBox(bayW, shelfT, carcassD - railD - 0.025, shelfMatId, shelfMat, false);
+              shelf.position.set(bx, sy, carcassZOffset - railD / 2 - 0.006);
               modGroup.add(shelf);
             }
           }
 
           // Inner drawer tray
           if (mod.interior.innerDrawerTray) {
-            const tray = makeBox(innerW - 0.028, 0.075, carcassD - 0.05, hidMat, true, false);
-            tray.position.set(0, -h / 2 + tHid + 0.05, carcassZOffset);
+            const tray = makeBox(innerW - 0.028, 0.075, carcassD - railD - 0.05, hidMat, true, false);
+            tray.position.set(0, -h / 2 + tHid + 0.05, carcassZOffset - railD / 2);
             modGroup.add(tray);
 
             const trayRunnerL = makeBox(0.011, 0.016, carcassD - 0.04, brushedNickelMat, false);
@@ -1179,7 +1183,7 @@ export function FurnitureScene({
           // Specialized dressing: pull-out trouser rack on ball-bearing slides
           if (mod.interior.trouserRack && innerH > 0.2) {
             const rackY = -h / 2 + tHid + Math.min(0.24, innerH * 0.35);
-            const rackD = carcassD - 0.06;
+            const rackD = carcassD - railD - 0.06;
             const rackW = innerW - 0.03;
             const sideBarL = makeBox(0.018, 0.024, rackD, blackSteelMat, false);
             sideBarL.position.set(-rackW / 2, rackY, carcassZOffset);
@@ -1222,7 +1226,7 @@ export function FurnitureScene({
           if (mod.interior.ledStrip) {
             const ledY = -h / 2 + minH - tVis - 0.008;
             const ledBar = makeBox(innerW - 0.03, 0.009, 0.014, ledMat, false);
-            ledBar.position.set(0, ledY, carcassZOffset + carcassD / 2 - 0.03);
+            ledBar.position.set(0, ledY, carcassZOffset + carcassD / 2 - railD - 0.03);
             modGroup.add(ledBar);
 
             const glowWash = new THREE.Mesh(new THREE.PlaneGeometry(innerW - 0.04, Math.max(0.12, innerH - 0.04)), ledWashMat);
@@ -1503,6 +1507,46 @@ export function FurnitureScene({
               travelMeters: 0,
             });
             registerExplode(flapPivot, new THREE.Vector3(0, 0, 0.24));
+          } else if (isSliding) {
+            // Deux vantaux sur double rail : vantail arrière à gauche, vantail avant à droite (celui qui coulisse).
+            const leafW = Math.max(0.1, (innerW + SLIDING_OVERLAP_MM * MM) / 2);
+            const innerTop = -h / 2 + minH - tVis;
+            const innerBottom = -h / 2 + tHid;
+            const leafH = Math.max(0.1, innerTop - innerBottom - SLIDING_RAIL_CLEARANCE_MM * MM);
+            const leafY = (innerTop + innerBottom) / 2;
+            const frontLaneZ = d / 2 - tFront / 2 - 0.004;
+            const rearLaneZ = frontLaneZ - tFront - 0.008;
+
+            const topRail = makeBox(innerW, 0.02, railD, brushedNickelMat, false);
+            topRail.position.set(0, innerTop - 0.01, d / 2 - railD / 2);
+            const bottomRail = makeBox(innerW, 0.008, railD, brushedNickelMat, false);
+            bottomRail.position.set(0, innerBottom + 0.004, d / 2 - railD / 2);
+            modGroup.add(topRail, bottomRail);
+
+            // Poignées cuvettes encastrées près du chant extérieur (pas de poignée en saillie).
+            const flushMod: ModuleConfig = { ...mod, exterior: { ...mod.exterior, handleStyle: 'push_open' } };
+            const makeLeaf = (pullSide: -1 | 1) => {
+              const leaf = buildDoorFrontGroup(flushMod, leafW, leafH, tFront, frontMat, true);
+              const pull = makeBox(0.022, 0.12, 0.004, blackSteelMat, false);
+              pull.position.set(pullSide * (leafW / 2 - 0.04), 0, tFront / 2 + 0.001);
+              leaf.add(pull);
+              return leaf;
+            };
+            const rearLeaf = makeLeaf(-1);
+            rearLeaf.position.set(-innerW / 2 + leafW / 2, leafY, rearLaneZ);
+            const frontLeaf = makeLeaf(1);
+            frontLeaf.position.set(innerW / 2 - leafW / 2, leafY, frontLaneZ);
+            modGroup.add(rearLeaf, frontLeaf);
+
+            animatedPivots.push({
+              moduleId: mod.id,
+              kind: 'slide',
+              object: frontLeaf,
+              basePos: frontLeaf.position.clone(),
+              travelMeters: -(innerW - leafW),
+            });
+            registerExplode(rearLeaf, new THREE.Vector3(-0.06, 0, 0.2));
+            registerExplode(frontLeaf, new THREE.Vector3(0, 0, 0.28));
           }
 
           // Ground Swing-Clearance Arcs (cône d'encombrement au sol)
@@ -1706,6 +1750,8 @@ export function FurnitureScene({
           piv.object.rotation.x = openT * (Math.PI * 0.44);
         } else if (piv.kind === 'drawer') {
           piv.object.position.z = piv.basePos.z + openT * piv.travelMeters;
+        } else if (piv.kind === 'slide') {
+          piv.object.position.x = piv.basePos.x + openT * piv.travelMeters;
         }
       }
       updateDynamicStruts();
@@ -2003,7 +2049,9 @@ export function FurnitureScene({
                 ? '↓ Abattant compas'
                 : ft === 'tiroirs_2' || ft === 'tiroirs_3'
                   ? '⇄ Tiroirs coulisses'
-                  : '↻ Porte battante';
+                  : ft === 'coulissantes'
+                    ? '⇆ Vantail coulissant'
+                    : '↻ Porte battante';
           setHoverHint(`${mod.name} · ${arrow} (${hitId === stateRef.current.selectedModuleId ? 'cliquer pour actionner' : 'cliquer pour sélectionner'})`);
           renderer.domElement.style.cursor = 'pointer';
           return;
