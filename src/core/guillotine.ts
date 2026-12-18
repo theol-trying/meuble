@@ -381,12 +381,15 @@ function runStrategy(
   };
 }
 
-/** Meilleur : moins de panneaux achetés, plus de chutes en stock employées, moins de chute perdue, moins de coupes. */
+/**
+ * Meilleur : moins de panneaux achetés (à nombre égal, la chute totale est la même), plus de chutes en
+ * stock employées, moins de coupes, puis plus de surface en chutes réutilisables.
+ */
 function isBetter(a: RunOutcome, b: RunOutcome): boolean {
   if (a.purchased !== b.purchased) return a.purchased < b.purchased;
   if (Math.abs(a.stockPieceArea - b.stockPieceArea) > EPS) return a.stockPieceArea > b.stockPieceArea;
-  if (Math.abs(a.usableOffcutArea - b.usableOffcutArea) > EPS) return a.usableOffcutArea > b.usableOffcutArea;
-  return a.cuts < b.cuts;
+  if (a.cuts !== b.cuts) return a.cuts < b.cuts;
+  return a.usableOffcutArea > b.usableOffcutArea + EPS;
 }
 
 function fitsSpec(it: PackItem, spec: PackBinSpec): boolean {
