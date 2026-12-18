@@ -19,6 +19,7 @@ import type {
   StructuralCheck,
 } from '../core/types';
 import { AssemblyMethodSection } from './AssemblyMethodSection';
+import { NichePlannerPanel } from './NichePlannerPanel';
 
 interface DimensionsTabProps {
   config: FurnitureConfig;
@@ -475,6 +476,8 @@ export function DimensionsTab({
                 </div>
               )}
             </div>
+
+            <NichePlannerPanel config={config} onChangeConfig={onChangeConfig} onSelectModule={onSelectModule} />
           </div>
         )}
       </div>

@@ -11,6 +11,7 @@ import {
 import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
 import { IkeaStepIllustration, type IkeaStepId } from './IkeaNoticeIllustrations';
 import { escapeHtml } from '../core/escape';
+import { slidingDoorNoticeStep } from '../core/slidingDoors';
 import { triggerBlobDownload } from '../lib/browserStorage';
 import { joineryNoticeTexts, resolveAssemblyMethod } from '../core/assembly';
 import { AssemblyEstimateCard } from './AssemblyEstimateCard';
@@ -194,6 +195,7 @@ export function CutlistAndNoticeSection({
   const hasDrawers = bom.drawerSlidePairs > 0;
   const hasHinges = bom.hingeCount > 0;
   const hasLed = bom.ledKitsCount > 0;
+  const slidingStep = slidingDoorNoticeStep(config, cutList, bom);
 
   const sideCodes = config.modules.map((_, i) => `M${i + 1}-J`).join(', ');
   const bottomCodes = config.modules.map((_, i) => `M${i + 1}-F`).join(', ');
@@ -256,12 +258,14 @@ export function CutlistAndNoticeSection({
         bom.flapStaysPairs > 0 ? `${bom.flapStaysPairs} compas` : null,
         bom.handlesCount > 0 ? `${bom.handlesCount} poignées` : null,
         bom.pushLatchesCount > 0 ? `${bom.pushLatchesCount} push-open` : null,
+        slidingStep ? `${bom.slidingDoorKitsCount} kit(s) coulissant(s), voir 05b` : null,
       ]
         .filter(Boolean)
         .join(' · ') || 'Aucune façade mobile',
       body: `Percez les cuvettes Ø35 mm (profondeur 12,5 mm) ou montez les coulisses télescopiques bien de niveau à 13 mm de jeu par côté. Réglez les trois vis de chaque charnière (hauteur, profondeur, latéral) ou la tension des vérins à gaz pour conserver un jeu régulier de ${config.gapMm} mm sur tout le pourtour.`,
       tip: `Glissez des cales cartonnées de ${config.gapMm} mm sous chaque façade pendant le serrage final.`,
     },
+    ...(slidingStep ? [{ num: '05b' as const, ...slidingStep }] : []),
     {
       num: '06',
       title: 'Finition protectrice & contrôle des charges',

@@ -27,6 +27,7 @@ const FRONT_TYPES: Array<{ id: FrontType; label: string }> = [
   { id: 'tiroirs_3', label: '3 Tiroirs' },
   { id: 'abattant', label: 'Abattant bar' },
   { id: 'niche', label: 'Niche ouverte' },
+  { id: 'coulissantes', label: 'Portes coulissantes' },
 ];
 
 const DOOR_STYLES: Array<{ id: DoorStyle; label: string }> = [
@@ -301,6 +302,11 @@ export function MaterialsStylesTab({
                       </option>
                     ))}
                   </select>
+                  {selectedModule.exterior.frontType === 'coulissantes' && (
+                    <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Vantaux coulissants : poignées cuvettes encastrées (les vantaux se croisent).
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -319,7 +325,7 @@ export function MaterialsStylesTab({
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label htmlFor="shelves-count-select" className="block text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
-                      Étagères réglables (0–4)
+                      Étagères réglables (0–8)
                     </label>
                     <select
                       id="shelves-count-select"
@@ -332,7 +338,7 @@ export function MaterialsStylesTab({
                       }
                       className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
                     >
-                      {[0, 1, 2, 3, 4].map((n) => (
+                      {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                         <option key={n} value={n}>
                           {n} tablette{n > 1 ? 's' : ''}
                         </option>

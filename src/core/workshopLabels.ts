@@ -245,7 +245,7 @@ function getStepForCode(code: string): { step: number; title: string } {
   if (suffix === 'S' || suffix === 'E' || suffix.startsWith('TI')) {
     return { step: 4, title: 'Aménagements intérieurs' };
   }
-  if (suffix === 'P' || suffix === 'P2' || suffix === 'TF' || suffix.startsWith('TC') || suffix === 'C' || suffix === 'FA') {
+  if (suffix === 'P' || suffix === 'P2' || suffix === 'VC' || suffix === 'TF' || suffix.startsWith('TC') || suffix === 'C' || suffix === 'FA') {
     return { step: 5, title: 'Façades & Réglages' };
   }
   if (suffix === 'D' || suffix === 'T') {

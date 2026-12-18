@@ -1,4 +1,4 @@
-export type IkeaStepId = '01' | '02' | '03' | '04' | '05' | '06';
+export type IkeaStepId = '01' | '02' | '03' | '04' | '05' | '05b' | '06';
 
 interface IkeaStepIllustrationProps {
   step: IkeaStepId;
@@ -262,6 +262,43 @@ export function IkeaStepIllustration({
         )}
         <text x="26" y="136" fontSize="9" fontFamily="sans-serif" fontWeight="700" fill="#18181b">
           {hasStruts ? 'Vérins + charnières · jeu régulier' : 'Charnières soft-close / coulisses'}
+        </text>
+      </svg>
+    );
+  }
+
+  if (step === '05b') {
+    return (
+      <svg
+        viewBox="0 0 280 150"
+        className="w-full h-36 bg-white border border-zinc-200 rounded-lg"
+        role="img"
+        aria-label="Illustration étape 5b : vantaux coulissants sur double rail"
+      >
+        {/* Caisson de face, rail haut et rail bas */}
+        <rect x="24" y="30" width="132" height="96" fill="#ffffff" stroke="#18181b" strokeWidth="1.6" />
+        <rect x="28" y="34" width="124" height="7" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.2" />
+        <rect x="28" y="116" width="124" height="6" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.2" />
+        {/* Vantail arrière (gauche) et vantail avant (droite) qui se recouvrent */}
+        <rect x="30" y="42" width="66" height="73" fill="#f4f4f5" stroke="#18181b" strokeWidth="1.4" />
+        <rect x="84" y="42" width="66" height="73" fill="#ffffff" stroke="#18181b" strokeWidth="1.6" />
+        <rect x="36" y="70" width="5" height="18" rx="2" fill="#d4d4d8" stroke="#18181b" strokeWidth="1" />
+        <rect x="139" y="70" width="5" height="18" rx="2" fill="#d4d4d8" stroke="#18181b" strokeWidth="1" />
+        {/* Flèche de coulissement */}
+        <line x1="138" y1="100" x2="100" y2="100" stroke="#18181b" strokeWidth="1.6" />
+        <polyline points="105,96 99,100 105,104" fill="none" stroke="#18181b" strokeWidth="1.6" />
+        {/* Loupe : profil du double rail */}
+        <circle cx="216" cy="72" r="42" fill="#fafafa" stroke="#18181b" strokeWidth="1.7" />
+        <rect x="186" y="58" width="60" height="10" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.4" />
+        <line x1="206" y1="58" x2="206" y2="68" stroke="#18181b" strokeWidth="1.2" />
+        <line x1="226" y1="58" x2="226" y2="68" stroke="#18181b" strokeWidth="1.2" />
+        <rect x="193" y="68" width="8" height="26" fill="#f4f4f5" stroke="#18181b" strokeWidth="1.2" />
+        <rect x="213" y="68" width="8" height="26" fill="#ffffff" stroke="#18181b" strokeWidth="1.2" />
+        <text x="216" y="106" textAnchor="middle" fontSize="8.5" fontFamily="monospace" fontWeight="700" fill="#18181b">
+          2 voies
+        </text>
+        <text x="26" y="142" fontSize="9" fontFamily="sans-serif" fontWeight="700" fill="#18181b">
+          Rails haut + bas · recouvrement au centre
         </text>
       </svg>
     );

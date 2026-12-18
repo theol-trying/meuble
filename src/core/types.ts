@@ -18,7 +18,8 @@ export type FrontType =
   | 'tiroirs_2'
   | 'tiroirs_3'
   | 'niche'
-  | 'abattant';
+  | 'abattant'
+  | 'coulissantes';
 
 export type DoorStyle = 'lisse' | 'gorge' | 'shaker' | 'tasseaux' | 'verriere';
 
@@ -183,6 +184,8 @@ export interface SupplierBoardOffer {
 
 export interface SupplierHardwareTariff {
   hingePairEur: number;
+  /** Kit portes coulissantes (double rail haut + bas, roulettes, guides) ; absent : prix indicatif par défaut. */
+  slidingDoorKitEur?: number;
   softCloseUpgradeEur: number;
   drawerSlidePairEur: number;
   gasStrutPairEur: number;
@@ -324,6 +327,8 @@ export interface HardwareBom {
   ledKitsCount: number;
   wardrobeRodsCount?: number;
   trouserRacksCount?: number;
+  slidingDoorKitsCount?: number;
+  flushPullsCount?: number;
   wallCleatRailsCount?: number;
   antiTipBracketsCount?: number;
   tools: string[];
