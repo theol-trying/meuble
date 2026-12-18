@@ -4,6 +4,7 @@ import {
   formatForIlicut,
   formatForTosize,
 } from './assistantExport.ts';
+import { assemblyEstimateHtml, estimateAssembly } from './assemblyEstimate.ts';
 import { generateAllDrillingTemplatePages } from './drilling.ts';
 import { computeConsumablesBom, computeHardwareBom } from './engine.ts';
 import { generateNestingDxf, generateNestingGcode, generateNestingSvg } from './nesting.ts';
@@ -157,6 +158,7 @@ function buildCutlistCsv(cutList: CutPiece[], config: FurnitureConfig, cost: Cos
 function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], cost: CostBreakdown): string {
   const bom = computeHardwareBom(config, cutList, cost);
   const consumables = computeConsumablesBom(config, cutList, cost);
+  const estimate = estimateAssembly(config, cutList, { surfaceM2: consumables.finishSurfaceM2, coats: consumables.finishCoats });
   const toolsHtml = bom.tools.map((t) => `<li>${escapeHtml(t)}</li>`).join('');
   const hwHtml = bom.items
     .map((i) => `<tr><td>${escapeHtml(i.label)}</td><td>${escapeHtml(i.spec)}</td><td style="text-align:right;font-family:monospace;"><strong>${i.qty} ${i.unit}</strong></td></tr>`)
@@ -167,6 +169,7 @@ function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], co
 <body style="font-family:system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#18181b;">
   <h1 style="margin:0 0 6px;">Notice &amp; Inventaire Atelier — ${escapeHtml(config.projectName)}</h1>
   <p style="color:#52525b;font-size:13px;">${bom.totalBoards} panneaux · ${bom.totalCutPieces} pièces · Masse estimée ${cost.estimatedWeightKg} kg · Total estimé ${cost.totalProjectEur.toFixed(2)} € TTC</p>
+  ${assemblyEstimateHtml(estimate)}
   <h2>Outillage requis</h2>
   <ul>${toolsHtml}</ul>
   <h2>Visserie &amp; Quincaillerie</h2>

@@ -12,6 +12,8 @@ import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from '../c
 import { IkeaStepIllustration, type IkeaStepId } from './IkeaNoticeIllustrations';
 import { escapeHtml } from '../core/escape';
 import { triggerBlobDownload } from '../lib/browserStorage';
+import { joineryNoticeTexts, resolveAssemblyMethod } from '../core/assembly';
+import { AssemblyEstimateCard } from './AssemblyEstimateCard';
 
 interface CutlistAndNoticeSectionProps {
   config: FurnitureConfig;
@@ -196,6 +198,12 @@ export function CutlistAndNoticeSection({
   const sideCodes = config.modules.map((_, i) => `M${i + 1}-J`).join(', ');
   const bottomCodes = config.modules.map((_, i) => `M${i + 1}-F`).join(', ');
   const backCodes = config.modules.map((_, i) => `M${i + 1}-D`).join(', ');
+  // Étapes 1 et 2 adaptées au mode d'assemblage (tourillons, excentriques ou vis confirmat).
+  const joinery = joineryNoticeTexts(
+    resolveAssemblyMethod(config),
+    { dowels: bom.dowels8x30Qty, cams: bom.camLocksQty ?? 0, screws: bom.confirmatScrewsQty ?? 0 },
+    { visibleMm: config.visibleThicknessMm, hiddenMm: config.hiddenThicknessMm },
+  );
 
   const assemblySteps: Array<{
     num: IkeaStepId;
@@ -207,18 +215,18 @@ export function CutlistAndNoticeSection({
   }> = [
     {
       num: '01',
-      title: 'Tri des panneaux, pré-perçage & tourillons',
+      title: joinery.title,
       piecesUsed: `${bom.totalCutPieces} pièces issues de ${bom.totalBoards} panneau(x) (${sideCodes}…)`,
-      hardwareUsed: `${bom.dowels8x30Qty} tourillons Ø8×30 mm · colle D3`,
-      body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). Réalisez les avant-trous Ø3 mm dans les joues et insérez les tourillons Ø8×30 mm légèrement encollés.`,
-      tip: 'Poncez légèrement les arêtes au grain 180 avant assemblage pour éviter tout éclat.',
+      hardwareUsed: joinery.hardwareUsed,
+      body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). ${joinery.drillingSentence}`,
+      tip: joinery.tip,
     },
     {
       num: '02',
       title: 'Montage des caissons & équerrage à 90°',
       piecesUsed: `${sideCodes}, ${bottomCodes}, traverses M*-T${config.backPanelType !== 'none' ? ` + fonds ${backCodes}` : ''}`,
       hardwareUsed: `${config.modules.length * 14} vis bois 4×35 mm${bom.backNailsOrScrewsQty > 0 ? ` · ${bom.backNailsOrScrewsQty} vis/pointes fond` : ''}`,
-      body: `Assemblez à blanc puis vissez les joues latérales sur le fond bas structurel et la traverse haute arrière (4×35 mm). Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
+      body: `${joinery.carcassSentence} Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
       tip: 'Un caisson parfaitement d’équerre garantit des façades alignées sans frottement.',
     },
     {
@@ -421,6 +429,8 @@ export function CutlistAndNoticeSection({
             </button>
           </div>
         </div>
+
+        <AssemblyEstimateCard config={config} cutList={cutList} cost={cost} />
 
         {/* Upfront Checklist: Tools, Panels, Screws & Hardware */}
         <div className="space-y-3" data-testid="notice-upfront-checklist">
