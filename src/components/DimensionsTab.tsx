@@ -18,6 +18,7 @@ import type {
   ModuleWing,
   StructuralCheck,
 } from '../core/types';
+import { NichePlannerPanel } from './NichePlannerPanel';
 
 interface DimensionsTabProps {
   config: FurnitureConfig;
@@ -474,6 +475,8 @@ export function DimensionsTab({
                 </div>
               )}
             </div>
+
+            <NichePlannerPanel config={config} onChangeConfig={onChangeConfig} onSelectModule={onSelectModule} />
           </div>
         )}
       </div>
