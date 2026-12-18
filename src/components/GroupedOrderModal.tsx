@@ -117,6 +117,7 @@ export function GroupedOrderModal({
   };
 
   const { grouped, separate } = order;
+  const oversized = order.cutToSize ? 0 : order.boards.reduce((acc, b) => acc + b.pieces.filter((p) => p.outOfBounds).length, 0);
   const saving = Math.abs(order.savingEur) < 0.05 ? 0 : order.savingEur;
   const cutLabel = order.cutToSize ? 'Façonnage (à la pièce)' : 'Coupes';
   const detailRows: Array<{ label: string; a: number; b: number }> = [
@@ -250,6 +251,13 @@ export function GroupedOrderModal({
                 Livraison : une seule ({eur(order.deliveryEur)}) au lieu de {order.projects.length}, soit{' '}
                 {eur(order.deliverySavedEur)} de moins si vous vous faites livrer (hors totaux).
               </span>
+            </p>
+          )}
+
+          {oversized > 0 && (
+            <p className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-[11px] text-red-800 dark:text-red-200">
+              {oversized} pièce{oversized > 1 ? 's' : ''} plus grande{oversized > 1 ? 's' : ''} que le panneau de ce fournisseur
+              (dans le sens du fil) : voir les alertes du projet concerné et le bon de comptoir.
             </p>
           )}
 

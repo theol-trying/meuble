@@ -433,16 +433,21 @@ export function buildGroupedCounterHtml(order: GroupedOrder): string {
     .join('');
   const boardsHtml = order.boards
     .map((b) => {
-      const counts = new Map<string, { label: string; dims: string; qty: number }>();
+      const counts = new Map<string, { label: string; dims: string; qty: number; oversized: boolean }>();
       for (const piece of b.pieces) {
         const entry = counts.get(piece.code);
-        if (entry) entry.qty += 1;
-        else counts.set(piece.code, { label: piece.label, dims: `${piece.lengthMm} × ${piece.widthMm}`, qty: 1 });
+        if (entry) {
+          entry.qty += 1;
+          entry.oversized ||= piece.outOfBounds;
+        } else {
+          const dims = `${piece.lengthMm} × ${piece.widthMm}`;
+          counts.set(piece.code, { label: piece.label, dims, qty: 1, oversized: piece.outOfBounds });
+        }
       }
       const items = [...counts.entries()]
         .map(
           ([code, c]) =>
-            `<li><strong style="font-family:monospace;">${escapeHtml(code)}</strong> ${escapeHtml(c.label)} — ${c.dims} mm${c.qty > 1 ? ` × ${c.qty}` : ''}</li>`,
+            `<li><strong style="font-family:monospace;">${escapeHtml(code)}</strong> ${escapeHtml(c.label)} — ${c.dims} mm${c.qty > 1 ? ` × ${c.qty}` : ''}${c.oversized ? ' <strong style="color:#b91c1c;">(dépasse du panneau)</strong>' : ''}</li>`,
         )
         .join('');
       const mixed = b.projectPrefixes.length > 1 ? ' · <strong>partagé</strong>' : '';
