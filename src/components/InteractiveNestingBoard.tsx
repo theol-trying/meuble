@@ -10,6 +10,7 @@ import {
   RotateCw,
   Truck,
   Unlock,
+  Waves,
 } from 'lucide-react';
 import {
   computeInteractiveNesting,
@@ -17,6 +18,7 @@ import {
   generateNestingGcode,
   generateNestingSvg,
   getPlacedDimensions,
+  isMaterialGrained,
 } from '../core/nesting';
 import type {
   BoardLayout,
@@ -28,6 +30,17 @@ import type {
   SupplierProfile,
 } from '../core/types';
 import { triggerBlobDownload } from '../lib/browserStorage';
+import type { OffcutStockController } from '../hooks/useOffcutStock';
+import { OffcutStockPanel } from './OffcutStockPanel';
+
+const ZONE_LABELS: Record<'visible' | 'front' | 'hidden', string> = {
+  visible: 'Structure visible',
+  front: 'Façades',
+  hidden: 'Zones cachées',
+};
+
+/** Panneaux échangeables : même matériau et même épaisseur, quelle que soit la zone. */
+const stockKeyOf = (b: { materialId: string; thicknessMm: number }) => `${b.materialId}|${b.thicknessMm}`;
 
 interface InteractiveNestingBoardProps {
   config: FurnitureConfig;
@@ -40,6 +53,10 @@ interface InteractiveNestingBoardProps {
   overrides: Record<string, ManualPieceOverride>;
   onChangeOverrides: (updater: (prev: Record<string, ManualPieceOverride>) => Record<string, ManualPieceOverride>) => void;
   readOnly?: boolean;
+  /** Bascule l'option « veinage continu des façades » de la configuration. */
+  onToggleContinuousGrain?: () => void;
+  /** Stock de chutes de l'utilisateur (absent en lecture seule). */
+  offcutStock?: OffcutStockController;
 }
 
 export function InteractiveNestingBoard({
@@ -53,6 +70,8 @@ export function InteractiveNestingBoard({
   overrides,
   onChangeOverrides,
   readOnly = false,
+  onToggleContinuousGrain,
+  offcutStock,
 }: InteractiveNestingBoardProps) {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [snapMm, setSnapMm] = useState<number>(5);
@@ -70,7 +89,7 @@ export function InteractiveNestingBoard({
 
   const dragRef = useRef<{
     uid: string;
-    zone: 'visible' | 'front' | 'hidden';
+    stockKey: string;
     boardIndex: number;
     boardLengthMm: number;
     boardWidthMm: number;
@@ -98,7 +117,7 @@ export function InteractiveNestingBoard({
       const elements = document.elementsFromPoint(e.clientX, e.clientY);
       let targetSvg: SVGSVGElement | null = null;
       for (const el of elements) {
-        if (el instanceof SVGSVGElement && el.dataset.boardZone === dr.zone) {
+        if (el instanceof SVGSVGElement && el.dataset.boardStock === dr.stockKey) {
           targetSvg = el;
           break;
         }
@@ -193,7 +212,7 @@ export function InteractiveNestingBoard({
 
     dragRef.current = {
       uid: piece.uid,
-      zone: piece.zone,
+      stockKey: stockKeyOf(piece),
       boardIndex: piece.boardIndex,
       boardLengthMm,
       boardWidthMm,
@@ -207,7 +226,7 @@ export function InteractiveNestingBoard({
 
   const rotateSelected = () => {
     if (!selectedPiece || readOnly) return;
-    if (grainLockByZone[selectedPiece.zone]) return;
+    if (selectedPiece.grainLocked) return;
     onChangeOverrides((prev) => ({
       ...prev,
       [selectedPiece.uid]: {
@@ -288,6 +307,176 @@ export function InteractiveNestingBoard({
   };
 
   const manualCount = Object.keys(overrides).length;
+  const purchasedBoards = boards.filter((b) => !b.fromStock);
+  const stockBoards = boards.filter((b) => b.fromStock);
+  const continuousGrain = config.continuousGrainFronts === true;
+  const frontGrained = isMaterialGrained(config.frontMaterialId);
+
+  const renderBoard = (board: BoardLayout) => {
+    const pct = Math.round(board.usedAreaRatio * 100);
+    const locked = board.pieces.length > 0 ? board.pieces.some((p) => p.grainLocked) : grainLockByZone[board.zone];
+    const zonesLabel = (board.zones ?? [board.zone]).map((z) => ZONE_LABELS[z]).join(' + ');
+    const offcuts = board.offcuts ?? [];
+    const isDropHighlight = hoverBoardIndex === board.boardIndex;
+    return (
+      <div
+        key={board.boardIndex}
+        data-testid={`nesting-board-${board.boardIndex}`}
+        className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
+          isDropHighlight
+            ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/30'
+            : board.fromStock
+              ? 'border-emerald-300 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20'
+              : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/50'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+            {board.fromStock ? 'Chute en stock' : 'Panneau'} #{board.boardIndex} · {board.materialName} ({board.thicknessMm} mm)
+            <span className="ml-1.5 font-normal text-zinc-500 dark:text-zinc-400">{zonesLabel}</span>
+          </span>
+          <span className="font-mono text-zinc-600 dark:text-zinc-400 tabular-nums">
+            {board.boardLengthMm}×{board.boardWidthMm} mm · {pct}% utile
+          </span>
+        </div>
+
+        <div className="w-full bg-white border border-zinc-300 dark:border-zinc-700 rounded-lg overflow-hidden shadow-2xs">
+          <svg
+            data-board-index={board.boardIndex}
+            data-board-stock={stockKeyOf(board)}
+            viewBox={`0 0 ${board.boardLengthMm} ${board.boardWidthMm}`}
+            className="w-full h-auto block select-none touch-none"
+          >
+            <rect x={0} y={0} width={board.boardLengthMm} height={board.boardWidthMm} fill="#faf8f3" />
+            {[0.2, 0.4, 0.6, 0.8].map((frac) => (
+              <line
+                key={frac}
+                x1={0}
+                y1={board.boardWidthMm * frac}
+                x2={board.boardLengthMm}
+                y2={board.boardWidthMm * frac}
+                stroke={locked ? '#e7d7b8' : '#e4e4e7'}
+                strokeWidth={3}
+                strokeDasharray={locked ? '28 14' : '10 14'}
+              />
+            ))}
+
+            {offcuts.map((o, k) => (
+              <g key={`offcut-${k}`} pointerEvents="none">
+                <rect
+                  x={o.xMm}
+                  y={o.yMm}
+                  width={o.lengthMm}
+                  height={o.widthMm}
+                  fill="#ecfdf5"
+                  stroke="#059669"
+                  strokeWidth={2}
+                  strokeDasharray="14 8"
+                />
+                {o.lengthMm > 300 && o.widthMm > 90 && (
+                  <text
+                    x={o.xMm + o.lengthMm / 2}
+                    y={o.yMm + o.widthMm / 2}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    fontFamily="monospace"
+                    fontSize={Math.max(20, Math.min(36, Math.min(o.lengthMm, o.widthMm) * 0.2))}
+                    fill="#047857"
+                  >
+                    Chute {o.lengthMm}×{o.widthMm}
+                  </text>
+                )}
+              </g>
+            ))}
+
+            {board.pieces.map((p) => {
+              const { wMm, hMm } = getPlacedDimensions(p);
+              const isSel = p.uid === selectedUid;
+              const bad = p.hasCollision || p.outOfBounds;
+              const fill = bad ? '#fecaca' : isSel ? '#fde68a' : '#fef3c7';
+              const stroke = bad ? '#dc2626' : isSel ? '#18181b' : '#92400e';
+              const fontSize = Math.max(22, Math.min(44, Math.min(wMm, hMm) * 0.22));
+
+              return (
+                <g
+                  key={p.uid}
+                  data-testid={`nesting-piece-${p.uid}`}
+                  onPointerDown={(e) => startDrag(e, p, board.boardLengthMm, board.boardWidthMm)}
+                  className={readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}
+                >
+                  {p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated ? (
+                    <>
+                      <rect
+                        x={p.xMm}
+                        y={p.yMm}
+                        width={wMm}
+                        height={hMm}
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth={1.5}
+                        strokeDasharray="10 8"
+                      />
+                      <polygon
+                        points={`${p.xMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm - Math.min(hMm, p.slopeRightMm)} ${p.xMm},${p.yMm + hMm - Math.min(hMm, p.slopeLeftMm)}`}
+                        fill={fill}
+                        stroke={stroke}
+                        strokeWidth={isSel ? 7 : 3}
+                      />
+                    </>
+                  ) : (
+                    <rect
+                      x={p.xMm}
+                      y={p.yMm}
+                      width={wMm}
+                      height={hMm}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={isSel ? 7 : 3}
+                    />
+                  )}
+                  {wMm > 140 && hMm > 80 && (
+                    <>
+                      <text
+                        x={p.xMm + wMm / 2}
+                        y={p.yMm + hMm / 2 - fontSize * 0.25}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fontFamily="monospace"
+                        fontWeight="bold"
+                        fontSize={fontSize}
+                        fill="#18181b"
+                      >
+                        {p.uid}
+                        {p.rotated ? ' ↻' : ''}
+                        {p.grainMatchGroup ? ' ≋' : ''}
+                        {p.bevelAngleDeg ? ` · ${p.bevelAngleDeg}°` : ''}
+                      </text>
+                      <text
+                        x={p.xMm + wMm / 2}
+                        y={p.yMm + hMm / 2 + fontSize * 0.72}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fontFamily="monospace"
+                        fontSize={fontSize * 0.72}
+                        fill="#52525b"
+                      >
+                        {wMm}×{hMm}
+                      </text>
+                    </>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+        {offcuts.length > 0 && (
+          <p className="text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+            Chutes réutilisables : {offcuts.map((o) => `${o.lengthMm}×${o.widthMm}`).join(' · ')}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -299,10 +488,14 @@ export function InteractiveNestingBoard({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-            Calepinage interactif CNC &amp; Scie à format ({boards.length} panneau{boards.length > 1 ? 'x' : ''})
+            Calepinage interactif CNC &amp; Scie à format ({purchasedBoards.length} panneau
+            {purchasedBoards.length > 1 ? 'x' : ''}
+            {stockBoards.length > 0 ? ` + ${stockBoards.length} chute${stockBoards.length > 1 ? 's' : ''} en stock` : ''})
           </h3>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Glissez les pièces sur chaque panneau ou entre panneaux du même matériau. Le nombre de panneaux est synchronisé en direct avec le devis TTC.
+            Coupes guillotine (scie à panneaux). Toutes les zones d’un même matériau et d’une même épaisseur partagent
+            leurs panneaux : glissez les pièces sur un panneau ou vers un autre panneau du même matériau et de la même
+            épaisseur. Le nombre de panneaux est synchronisé en direct avec le devis TTC.
           </p>
         </div>
 
@@ -448,6 +641,28 @@ export function InteractiveNestingBoard({
               </button>
             );
           })}
+          {onToggleContinuousGrain && (
+            <button
+              type="button"
+              disabled={readOnly || !frontGrained}
+              aria-pressed={continuousGrain}
+              data-testid="toggle-continuous-grain"
+              onClick={onToggleContinuousGrain}
+              title={
+                frontGrained
+                  ? 'Façades d’un même module (tiroirs empilés, vantaux d’une double porte) débitées côte à côte, dans leur ordre, pour que le fil se suive'
+                  : 'Matériau de façade sans veinage'
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
+                continuousGrain && frontGrained
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                  : 'bg-white dark:bg-zinc-800 border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100'
+              }`}
+            >
+              <Waves className="w-3 h-3" />
+              <span>Veinage continu des façades : {continuousGrain && frontGrained ? 'Activé' : 'Désactivé'}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -501,11 +716,11 @@ export function InteractiveNestingBoard({
 
             <button
               type="button"
-              disabled={readOnly || grainLockByZone[selectedPiece.zone]}
+              disabled={readOnly || selectedPiece.grainLocked}
               onClick={rotateSelected}
               data-testid="btn-rotate-piece"
               title={
-                grainLockByZone[selectedPiece.zone]
+                selectedPiece.grainLocked
                   ? 'Déverrouillez le Grain Lock de cette zone pour pivoter à 90°'
                   : 'Pivoter la pièce de 90° (touche R)'
               }
@@ -532,7 +747,7 @@ export function InteractiveNestingBoard({
               </button>
             )}
 
-            {boards.filter((b) => b.zone === selectedPiece.zone).length > 1 && (
+            {boards.filter((b) => stockKeyOf(b) === stockKeyOf(selectedPiece)).length > 1 && (
               <select
                 disabled={readOnly}
                 value={selectedPiece.boardIndex}
@@ -541,10 +756,10 @@ export function InteractiveNestingBoard({
                 className="px-2 py-1 border border-zinc-300 dark:border-zinc-700 rounded bg-white dark:bg-zinc-800 font-mono text-xs"
               >
                 {boards
-                  .filter((b) => b.zone === selectedPiece.zone)
+                  .filter((b) => stockKeyOf(b) === stockKeyOf(selectedPiece))
                   .map((b) => (
                     <option key={b.boardIndex} value={b.boardIndex}>
-                      Panneau #{b.boardIndex}
+                      {b.fromStock ? 'Chute en stock' : 'Panneau'} #{b.boardIndex}
                     </option>
                   ))}
               </select>
@@ -555,133 +770,25 @@ export function InteractiveNestingBoard({
 
       {/* Interactive 2D Board Sheets */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {boards.map((board) => {
-          const pct = Math.round(board.usedAreaRatio * 100);
-          const locked = grainLockByZone[board.zone];
-          const isDropHighlight = hoverBoardIndex === board.boardIndex;
-          return (
-            <div
-              key={board.boardIndex}
-              data-testid={`nesting-board-${board.boardIndex}`}
-              className={`border rounded-xl p-3.5 space-y-2.5 transition-colors ${
-                isDropHighlight
-                  ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/30'
-                  : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/50'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  Panneau #{board.boardIndex} · {board.materialName} ({board.thicknessMm} mm)
-                </span>
-                <span className="font-mono text-zinc-600 dark:text-zinc-400 tabular-nums">
-                  {board.boardLengthMm}×{board.boardWidthMm} mm · {pct}% utile
-                </span>
-              </div>
-
-              <div className="w-full bg-white border border-zinc-300 dark:border-zinc-700 rounded-lg overflow-hidden shadow-2xs">
-                <svg
-                  data-board-index={board.boardIndex}
-                  data-board-zone={board.zone}
-                  viewBox={`0 0 ${board.boardLengthMm} ${board.boardWidthMm}`}
-                  className="w-full h-auto block select-none touch-none"
-                >
-                  <rect x={0} y={0} width={board.boardLengthMm} height={board.boardWidthMm} fill="#faf8f3" />
-                  {[0.2, 0.4, 0.6, 0.8].map((frac) => (
-                    <line
-                      key={frac}
-                      x1={0}
-                      y1={board.boardWidthMm * frac}
-                      x2={board.boardLengthMm}
-                      y2={board.boardWidthMm * frac}
-                      stroke={locked ? '#e7d7b8' : '#e4e4e7'}
-                      strokeWidth={3}
-                      strokeDasharray={locked ? '28 14' : '10 14'}
-                    />
-                  ))}
-
-                  {board.pieces.map((p) => {
-                    const { wMm, hMm } = getPlacedDimensions(p);
-                    const isSel = p.uid === selectedUid;
-                    const bad = p.hasCollision || p.outOfBounds;
-                    const fill = bad ? '#fecaca' : isSel ? '#fde68a' : '#fef3c7';
-                    const stroke = bad ? '#dc2626' : isSel ? '#18181b' : '#92400e';
-                    const fontSize = Math.max(22, Math.min(44, Math.min(wMm, hMm) * 0.22));
-
-                    return (
-                      <g
-                        key={p.uid}
-                        data-testid={`nesting-piece-${p.uid}`}
-                        onPointerDown={(e) => startDrag(e, p, board.boardLengthMm, board.boardWidthMm)}
-                        className={readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}
-                      >
-                        {p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated ? (
-                          <>
-                            <rect
-                              x={p.xMm}
-                              y={p.yMm}
-                              width={wMm}
-                              height={hMm}
-                              fill="none"
-                              stroke={stroke}
-                              strokeWidth={1.5}
-                              strokeDasharray="10 8"
-                            />
-                            <polygon
-                              points={`${p.xMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm - Math.min(hMm, p.slopeRightMm)} ${p.xMm},${p.yMm + hMm - Math.min(hMm, p.slopeLeftMm)}`}
-                              fill={fill}
-                              stroke={stroke}
-                              strokeWidth={isSel ? 7 : 3}
-                            />
-                          </>
-                        ) : (
-                          <rect
-                            x={p.xMm}
-                            y={p.yMm}
-                            width={wMm}
-                            height={hMm}
-                            fill={fill}
-                            stroke={stroke}
-                            strokeWidth={isSel ? 7 : 3}
-                          />
-                        )}
-                        {wMm > 140 && hMm > 80 && (
-                          <>
-                            <text
-                              x={p.xMm + wMm / 2}
-                              y={p.yMm + hMm / 2 - fontSize * 0.25}
-                              textAnchor="middle"
-                              dominantBaseline="middle"
-                              fontFamily="monospace"
-                              fontWeight="bold"
-                              fontSize={fontSize}
-                              fill="#18181b"
-                            >
-                              {p.uid}
-                              {p.rotated ? ' ↻' : ''}
-                              {p.bevelAngleDeg ? ` · ${p.bevelAngleDeg}°` : ''}
-                            </text>
-                            <text
-                              x={p.xMm + wMm / 2}
-                              y={p.yMm + hMm / 2 + fontSize * 0.72}
-                              textAnchor="middle"
-                              dominantBaseline="middle"
-                              fontFamily="monospace"
-                              fontSize={fontSize * 0.72}
-                              fill="#52525b"
-                            >
-                              {wMm}×{hMm}
-                            </text>
-                          </>
-                        )}
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
-            </div>
-          );
-        })}
+        {purchasedBoards.map(renderBoard)}
       </div>
+
+      {stockBoards.length > 0 && (
+        <div className="space-y-2" data-testid="nesting-stock-boards">
+          <h4 className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
+            Chutes en stock utilisées (gratuites, hors devis)
+          </h4>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{stockBoards.map(renderBoard)}</div>
+        </div>
+      )}
+
+      {continuousGrain && frontGrained && (
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          ≋ : façades débitées d’un seul tenant (veinage continu), à couper dans l’ordre du plan.
+        </p>
+      )}
+
+      {offcutStock && !readOnly && <OffcutStockPanel controller={offcutStock} boards={boards} />}
     </div>
   );
 }

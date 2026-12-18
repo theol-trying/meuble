@@ -139,3 +139,32 @@ export function expandStockForMaterial(
   }
   return out;
 }
+
+/**
+ * Projet débité : les chutes en stock qu'il a utilisées sortent du stock (même matériau, épaisseur
+ * et dimensions), ses chutes réutilisables y entrent.
+ */
+export function applyProjectToStock(
+  items: OffcutStockItem[],
+  boards: BoardLayout[],
+  makeId: (index: number) => string,
+): OffcutStockItem[] {
+  const next = items.map((it) => ({ ...it }));
+  for (const b of boards) {
+    if (!b.fromStock || b.pieces.length === 0) continue;
+    const used = next.find(
+      (it) =>
+        it.qty > 0 &&
+        it.materialId === b.materialId &&
+        it.thicknessMm === b.thicknessMm &&
+        it.lengthMm === b.boardLengthMm &&
+        it.widthMm === b.boardWidthMm,
+    );
+    if (used) used.qty -= 1;
+  }
+  return addOffcutsToStock(
+    next.filter((it) => it.qty > 0),
+    collectProjectOffcuts(boards),
+    makeId,
+  );
+}

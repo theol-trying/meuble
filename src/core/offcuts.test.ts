@@ -5,6 +5,7 @@ import { SUPPLIERS_CATALOG } from './materials.ts';
 import { computeInteractiveNesting } from './nesting.ts';
 import {
   addOffcutsToStock,
+  applyProjectToStock,
   collectProjectOffcuts,
   expandStockForMaterial,
   MAX_STOCK_ITEMS,
@@ -59,4 +60,23 @@ test('stock : une entrée par chute physique, pour le bon matériau et la bonne 
   ]).items;
   const units = expandStockForMaterial(items, 'pin_brut', 18);
   assert.deepEqual(units.map((u) => u.item.id), ['r', 'p', 'p', 'p']);
+});
+
+test('stock : le projet consomme ses chutes en stock et y verse les siennes', () => {
+  const cfg = createDefaultConfig();
+  const stock = normalizeOffcutStock([
+    { id: 's', materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 1300, widthMm: 1250, qty: 2 },
+  ]).items;
+  const boards = computeInteractiveNesting(cfg, buildCutList(cfg), SUPPLIERS_CATALOG.leroy_merlin, {
+    grainLockByZone: { visible: true, front: true, hidden: false },
+    overrides: {},
+    offcutStock: stock,
+  });
+  const usedStock = boards.filter((b) => b.fromStock).length;
+  assert.ok(usedStock >= 1);
+  const next = applyProjectToStock(stock, boards, (i) => `k${i}`);
+  const left = next.find((it) => it.id === 's')?.qty ?? 0;
+  assert.equal(left, 2 - usedStock);
+  const added = collectProjectOffcuts(boards).reduce((a, o) => a + o.qty, 0);
+  assert.equal(next.filter((it) => it.id !== 's').reduce((a, it) => a + it.qty, 0), added);
 });

@@ -44,6 +44,7 @@ import type {
 } from './core/types';
 import { useConfigHistory } from './hooks/useConfigHistory';
 import { usePriceOverrides } from './hooks/usePriceOverrides';
+import { useOffcutStock } from './hooks/useOffcutStock';
 import { useProjectLibrary, useServerHealth } from './hooks/useProjectLibrary';
 import {
   randomHexId,
@@ -165,6 +166,9 @@ export default function App() {
     hidden: false,
   });
   const [nestingOverrides, setNestingOverrides] = useState<Record<string, ManualPieceOverride>>({});
+  // Chutes en stock (navigateur uniquement), ignorées sur un partage en lecture seule
+  const offcutStock = useOffcutStock();
+  const nestingStock = isReadOnlyShare ? undefined : offcutStock.activeItems;
 
   // Prix du catalogue ou prix de l'utilisateur (gardés dans son navigateur uniquement)
   const {
@@ -298,8 +302,9 @@ export default function App() {
       computeInteractiveNesting(config, cutList, activeSupplier, {
         grainLockByZone,
         overrides: nestingOverrides,
+        offcutStock: nestingStock,
       }),
-    [config, cutList, activeSupplier, grainLockByZone, nestingOverrides],
+    [config, cutList, activeSupplier, grainLockByZone, nestingOverrides, nestingStock],
   );
 
   const activeCost = useMemo(
@@ -317,6 +322,7 @@ export default function App() {
       const supBoards = computeInteractiveNesting(config, cutList, sup, {
         grainLockByZone,
         overrides: id === config.selectedSupplier ? nestingOverrides : {},
+        offcutStock: nestingStock,
       });
       const c = calculateProjectCost(config, cutList, sup, activeHardwareOverride, supBoards);
       return {
@@ -337,7 +343,7 @@ export default function App() {
       };
     });
     return rows.sort((a, b) => a.totalProjectEur - b.totalProjectEur);
-  }, [suppliers, priceOverrides, config, cutList, activeHardwareOverride, grainLockByZone, nestingOverrides]);
+  }, [suppliers, priceOverrides, config, cutList, activeHardwareOverride, grainLockByZone, nestingOverrides, nestingStock]);
 
   const hardwareComparisons = useMemo<HardwareComparisonRow[]>(() => {
     const sameCost = calculateProjectCost(config, cutList, activeSupplier, activeSupplier.hardware, nestingBoards);
@@ -990,6 +996,10 @@ export default function App() {
               overrides={nestingOverrides}
               onChangeOverrides={setNestingOverrides}
               readOnly={isReadOnlyShare}
+              onToggleContinuousGrain={() =>
+                safeChangeConfig((prev) => ({ ...prev, continuousGrainFronts: !prev.continuousGrainFronts }))
+              }
+              offcutStock={isReadOnlyShare ? undefined : offcutStock}
             />
             </Suspense>
           </div>
