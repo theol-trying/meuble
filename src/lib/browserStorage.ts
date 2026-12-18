@@ -8,6 +8,7 @@ export const STORAGE_KEYS = {
   deletedProjects: 'atelier_modul_3d_deleted_projects_v1',
   workspace: 'atelier_modul_3d_workspace_v1',
   priceOverrides: 'atelier_modul_3d_price_overrides_v1',
+  offcutStock: 'atelier_modul_3d_offcut_stock_v1',
   darkMode: 'atelier_modul_3d_dark_v1',
 } as const;
 

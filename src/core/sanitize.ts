@@ -210,6 +210,7 @@ export function normalizeConfig(raw: unknown): FurnitureConfig | null {
   const mr = optNum(raw.mansardRightHeightMm, 150, 2800);
   if (ml !== undefined) cfg.mansardLeftHeightMm = ml;
   if (mr !== undefined) cfg.mansardRightHeightMm = mr;
+  if (raw.continuousGrainFronts !== undefined) cfg.continuousGrainFronts = bool(raw.continuousGrainFronts, false);
   return cfg;
 }
 

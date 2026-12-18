@@ -1,5 +1,5 @@
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
-import { computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
+import { boardZoneShares, computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
 import type {
   BoardLayout,
   ConstraintViolation,
@@ -1036,21 +1036,38 @@ export function calculateProjectCost(
   let cutServiceRaw = 0;
   const piecesCount = cutList.reduce((acc, p) => acc + p.qty, 0);
   const cutToSize = supplier.pricingMode === 'cut_to_size' && supplier.cutToSize ? supplier.cutToSize : null;
+  // Pièces posées sur une chute en stock : bois déjà payé, ni facturé ni découpé par l'enseigne.
+  const onStockByCode = new Map<string, number>();
+  for (const b of boards) {
+    if (!b.fromStock) continue;
+    for (const p of b.pieces) onStockByCode.set(p.code, (onStockByCode.get(p.code) ?? 0) + 1);
+  }
   if (cutToSize) {
     // Découpe à la cote : surface des pièces (minimum facturé par pièce) + part de chute + façonnage.
+    let billedPieces = 0;
     for (const piece of cutList) {
+      const onStock = Math.min(piece.qty, onStockByCode.get(piece.code) ?? 0);
+      if (onStock > 0) onStockByCode.set(piece.code, (onStockByCode.get(piece.code) ?? 0) - onStock);
+      const qty = piece.qty - onStock;
+      billedPieces += qty;
       const offer = supplier.offers[piece.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[piece.materialId];
       const areaM2 = Math.max(cutToSize.minPieceAreaM2, (piece.lengthMm * piece.widthMm) / 1_000_000);
       woodByZone[piece.zone] +=
-        piece.qty * areaM2 * cutToSize.wasteFactor * offer.pricePerM2Eur * priceScale(piece.thicknessMm, offer.thicknessMm);
+        qty * areaM2 * cutToSize.wasteFactor * offer.pricePerM2Eur * priceScale(piece.thicknessMm, offer.thicknessMm);
     }
-    totalCuts = piecesCount;
-    cutServiceRaw = piecesCount * cutToSize.perPieceEur;
+    totalCuts = billedPieces;
+    cutServiceRaw = billedPieces * cutToSize.perPieceEur;
   } else {
     for (const b of boards) {
+      if (b.fromStock) continue;
       const offer = supplier.offers[b.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[b.materialId];
-      woodByZone[b.zone] += offer.pricePerBoardEur * priceScale(b.thicknessMm, offer.thicknessMm);
-      totalCuts += estimateBoardCuts(b);
+      // Panneau mutualisé : son prix est réparti entre zones au prorata de la surface des pièces posées.
+      const price = offer.pricePerBoardEur * priceScale(b.thicknessMm, offer.thicknessMm);
+      const shares = boardZoneShares(b);
+      woodByZone.visible += price * shares.visible;
+      woodByZone.front += price * shares.front;
+      woodByZone.hidden += price * shares.hidden;
+      totalCuts += estimateBoardCuts(b, config.sawKerfMm);
     }
     cutServiceRaw = Math.max(0, totalCuts - supplier.freeCutsThreshold) * supplier.cutPricePerCutEur;
   }
@@ -1116,7 +1133,8 @@ export function calculateProjectCost(
   const isRawWood = MATERIALS_CATALOG[config.visibleMaterialId].category === 'bois_massif';
   const finishEur = isRawWood ? activeHwTariff.finishOilOrWaxEur : 0;
 
-  const allBoards: PackedBoard[] = boards.map((b, idx) => ({
+  // Panneaux à acheter (les chutes en stock sont déjà à l'atelier).
+  const allBoards: PackedBoard[] = boards.filter((b) => !b.fromStock).map((b, idx) => ({
     boardIndex: idx + 1,
     zone: b.zone,
     materialId: b.materialId,

@@ -118,7 +118,12 @@ export function createZipArchive(entries: ZipEntryInput[]): Uint8Array {
   return archive;
 }
 
-function buildCutlistCsv(cutList: CutPiece[], config: FurnitureConfig, cost: CostBreakdown): string {
+export function buildCutlistCsv(
+  cutList: CutPiece[],
+  config: FurnitureConfig,
+  cost: CostBreakdown,
+  nestingBoards: BoardLayout[] = [],
+): string {
   const bom = computeHardwareBom(config, cutList, cost);
   const header = 'Section;Repere;Compartiment;Designation;Materiau;Quantite;Longueur_mm;Largeur_mm;Epaisseur_mm;Chants_m;Remarque';
   const pieceRows = cutList.map((r) =>
@@ -151,7 +156,25 @@ function buildCutlistCsv(cutList: CutPiece[], config: FurnitureConfig, cost: Cos
       csvCell(item.unit),
     ].join(';'),
   );
-  return '\uFEFF' + [header, ...pieceRows, ...hwRows].join('\n');
+  // Chutes réutilisables (≥ 250 × 80 mm) à garder après débit, panneau par panneau.
+  const offcutRows = nestingBoards.flatMap((b) =>
+    (b.offcuts ?? []).map((o, k) =>
+      [
+        'CHUTE',
+        `P${b.boardIndex}-C${k + 1}`,
+        csvCell(`Panneau #${b.boardIndex}${b.fromStock ? ' (chute en stock)' : ''}`),
+        'Chute reutilisable',
+        csvCell(b.materialName),
+        1,
+        o.lengthMm,
+        o.widthMm,
+        b.thicknessMm,
+        '-',
+        csvCell(`Position x ${o.xMm} / y ${o.yMm} mm`),
+      ].join(';'),
+    ),
+  );
+  return '\uFEFF' + [header, ...pieceRows, ...hwRows, ...offcutRows].join('\n');
 }
 
 function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], cost: CostBreakdown): string {
@@ -195,7 +218,7 @@ export function buildCompleteProjectZip(params: {
   const entries: ZipEntryInput[] = [
     { path: '01-Notice-Montage-Quincaillerie.html', content: buildNoticeSummaryHtml(config, cutList, cost) },
     { path: '02-Bon-Comptoir-GSB.html', content: formatForGsbCounterHtml(config, cutList, cost, supplierName) },
-    { path: '03-Liste-Decoupe.csv', content: buildCutlistCsv(cutList, config, cost) },
+    { path: '03-Liste-Decoupe.csv', content: buildCutlistCsv(cutList, config, cost, nestingBoards) },
     { path: '04-Calepinage-CNC-Calques.dxf', content: generateNestingDxf(nestingBoards) },
     { path: '05-Usinage-CNC-3Axes.nc', content: generateNestingGcode(nestingBoards, config.sawKerfMm) },
     { path: '06-Etiquettes-Atelier-QR.html', content: generateWorkshopLabelsHtml(config, labels) },
