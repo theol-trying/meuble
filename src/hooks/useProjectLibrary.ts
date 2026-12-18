@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STARTER_PROJECT_PRESETS } from '../core/presets';
 import { normalizeProfile, normalizeSavedProject } from '../core/sanitize';
 import type { AtelierUserProfile, SavedProject } from '../core/types';
-import { apiUrl, fetchWithWakeRetry, ServerUnreachableError } from '../lib/apiBase';
+import { apiUrl, fetchWithWakeRetry, isWakingResponse, ServerUnreachableError } from '../lib/apiBase';
 import { randomHexId, randomToken, readJson, readString, STORAGE_KEYS, writeJson, writeString } from '../lib/browserStorage';
 import { mergeProjects } from '../lib/projectMerge';
 
@@ -86,8 +86,11 @@ async function api<T>(path: string, creds: WorkspaceCredentials, init: RequestIn
   } catch (err) {
     throw err instanceof ServerUnreachableError ? new Error(UNREACHABLE_MESSAGE) : err;
   }
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(body.error || `Erreur serveur (${res.status})`);
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+  // Réponse non JSON (page d'attente de l'hébergeur) : jamais prise pour un succès.
+  if (!res.ok || body === null) {
+    throw new Error(body?.error || (isWakingResponse(res) ? UNREACHABLE_MESSAGE : `Erreur serveur (${res.status})`));
+  }
   return body;
 }
 

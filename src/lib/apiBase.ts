@@ -20,6 +20,13 @@ export const apiUrl = (path: string): string => joinApiUrl(API_BASE, path);
 /** Réponses du proxy pendant le réveil (ou stockage momentanément indisponible) : on réessaie. */
 export const WAKE_RETRY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
+/**
+ * Réponse qui ne vient pas encore de l'API : code de réveil, ou page HTML (page d'attente de l'hébergeur,
+ * page de l'application) là où l'API répond toujours en JSON.
+ */
+export const isWakingResponse = (res: Response): boolean =>
+  WAKE_RETRY_STATUSES.has(res.status) || !/json/i.test(res.headers.get('content-type') ?? '');
+
 /** Serveur toujours injoignable à la fin du délai accordé. */
 export class ServerUnreachableError extends Error {
   constructor() {
@@ -68,10 +75,11 @@ function defaultWait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * fetch qui laisse au serveur le temps de se réveiller : sur erreur réseau ou réponse 502 / 503 / 504,
- * nouvel essai après un délai croissant, tant que `budgetMs` n'est pas écoulé. Chaque essai est borné
- * par le temps restant (le proxy retient la requête pendant le réveil). Au bout du délai : la dernière
- * réponse reçue, ou ServerUnreachableError si aucune. N'utiliser que pour des requêtes rejouables.
+ * fetch de l'API qui laisse au serveur le temps de se réveiller : sur erreur réseau, réponse 502 / 503 / 504
+ * ou réponse non JSON (voir isWakingResponse), nouvel essai après un délai croissant tant que `budgetMs`
+ * n'est pas écoulé. Chaque essai est borné par le temps restant (le proxy retient la requête pendant le
+ * réveil). Au bout du délai : la dernière réponse reçue, ou ServerUnreachableError si aucune.
+ * N'utiliser que pour des requêtes rejouables.
  */
 export async function fetchWithWakeRetry(url: string, init: RequestInit, options: WakeRetryOptions): Promise<Response> {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -96,7 +104,7 @@ export async function fetchWithWakeRetry(url: string, init: RequestInit, options
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
     }
-    if (response && !WAKE_RETRY_STATUSES.has(response.status)) return response;
+    if (response && !isWakingResponse(response)) return response;
 
     const delay = retryDelayMs(retry);
     if (now() + delay >= deadline) {

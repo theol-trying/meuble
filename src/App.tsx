@@ -45,7 +45,7 @@ import type {
 import { useConfigHistory } from './hooks/useConfigHistory';
 import { usePriceOverrides } from './hooks/usePriceOverrides';
 import { useProjectLibrary, useServerHealth } from './hooks/useProjectLibrary';
-import { apiUrl, fetchWithWakeRetry, ServerUnreachableError, WAKE_RETRY_STATUSES } from './lib/apiBase';
+import { apiUrl, fetchWithWakeRetry, isWakingResponse, ServerUnreachableError } from './lib/apiBase';
 import {
   randomHexId,
   readJson,
@@ -214,7 +214,7 @@ export default function App() {
           signal: controller.signal,
           onRetry: () => setShareLoading('waking'),
         });
-        if (WAKE_RETRY_STATUSES.has(res.status) || res.status === 429) return 'injoignable';
+        if (isWakingResponse(res) || res.status === 429) return 'injoignable';
         if (!res.ok) return 'introuvable';
         const payload = (await res.json()) as { snapshot?: unknown };
         const snap = payload.snapshot as Partial<SharedProjectSnapshot> | undefined;

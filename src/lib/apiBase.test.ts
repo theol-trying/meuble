@@ -28,15 +28,16 @@ function fakeClock() {
   };
 }
 
-/** Faux fetch qui rejoue une suite de réponses (un nombre = code HTTP, 'reseau' = TypeError). */
-function scriptedFetch(script: Array<number | 'reseau'>, onCall?: () => void) {
+/** Faux fetch qui rejoue une suite de réponses (nombre = code HTTP en JSON, 'html' = page 200, 'reseau' = TypeError). */
+function scriptedFetch(script: Array<number | 'html' | 'reseau'>, onCall?: () => void) {
   const calls: string[] = [];
   const impl = (async (url: string | URL | Request) => {
     calls.push(String(url));
     onCall?.();
     const step = script[Math.min(calls.length - 1, script.length - 1)];
     if (step === 'reseau') throw new TypeError('Failed to fetch');
-    return new Response(JSON.stringify({ ok: step < 400 }), { status: step });
+    if (step === 'html') return new Response('<!doctype html><title>Réveil…</title>', { headers: { 'Content-Type': 'text/html' } });
+    return new Response(JSON.stringify({ ok: step < 400 }), { status: step, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   return { impl, calls };
 }
@@ -76,9 +77,9 @@ test('réveil : réponse directe sans réessai', async () => {
   assert.deepEqual(retries, []);
 });
 
-test('réveil : erreurs réseau et 502 / 503 réessayés jusqu’à la réponse', async () => {
+test('réveil : erreurs réseau, 502 / 503 et page HTML d’attente réessayés jusqu’à la réponse', async () => {
   const clock = fakeClock();
-  const { impl, calls } = scriptedFetch(['reseau', 502, 503, 200]);
+  const { impl, calls } = scriptedFetch(['reseau', 502, 'html', 503, 200]);
   const retries: number[] = [];
   const res = await fetchWithWakeRetry('/api/x', {}, {
     budgetMs: 90_000,
@@ -88,9 +89,9 @@ test('réveil : erreurs réseau et 502 / 503 réessayés jusqu’à la réponse'
     onRetry: (n) => retries.push(n),
   });
   assert.equal(res.status, 200);
-  assert.equal(calls.length, 4);
-  assert.deepEqual(retries, [1, 2, 3]);
-  assert.deepEqual(clock.waits, [1_000, 2_000, 4_000]);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(retries, [1, 2, 3, 4]);
+  assert.deepEqual(clock.waits, [1_000, 2_000, 4_000, 8_000]);
 });
 
 test('réveil : les erreurs « métier » (404, 401, 429) ne sont pas réessayées', async () => {
