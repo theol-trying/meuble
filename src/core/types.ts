@@ -30,6 +30,9 @@ export type BackPanelType = 'none' | 'hdf_3mm' | 'structural_15mm';
 
 export type EdgeBandingType = 'brut' | 'abs_match' | 'placage_bois';
 
+/** Assemblage des caissons : tourillons collés (défaut), excentriques Ø15 ou vis confirmat 7 × 50. */
+export type AssemblyMethod = 'tourillons' | 'excentriques' | 'vis_confirmat';
+
 export type SupplierCategory = 'gsb' | 'online_custom' | 'pro_network';
 
 export type SupplierId =
@@ -140,6 +143,8 @@ export interface FurnitureConfig {
   baseHeightMm: number;
   backPanelType: BackPanelType;
   edgeBanding: EdgeBandingType;
+  /** Absent : tourillons (configurations enregistrées avant ce choix). */
+  assemblyMethod?: AssemblyMethod;
   sawKerfMm: number;
   gapMm: number;
   visibleMaterialId: MaterialId;
@@ -185,6 +190,10 @@ export interface SupplierHardwareTariff {
   legUnitEur: number;
   ledKitEur: number;
   screwsAndBracketsFlatEur: number;
+  /** Jeu excentrique Ø15 + tige, à l'unité (absent : prix par défaut du moteur). */
+  camLockSetEur?: number;
+  /** Vis confirmat 7 × 50 avec son cache-vis, à l'unité (absent : prix par défaut du moteur). */
+  confirmatScrewEur?: number;
   finishOilOrWaxEur: number;
 }
 
@@ -300,6 +309,8 @@ export interface HardwareBom {
   totalBoards: number;
   woodScrews4x35Qty: number;
   dowels8x30Qty: number;
+  camLocksQty?: number;
+  confirmatScrewsQty?: number;
   backNailsOrScrewsQty: number;
   interModuleBoltsQty: number;
   shelfPegs5mmQty: number;
