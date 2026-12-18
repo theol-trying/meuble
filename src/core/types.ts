@@ -155,6 +155,8 @@ export interface FurnitureConfig {
   mansardEnabled?: boolean;
   mansardLeftHeightMm?: number;
   mansardRightHeightMm?: number;
+  /** Veinage continu : façades d'un même module débitées côte à côte, dans l'ordre visuel (défaut false). */
+  continuousGrainFronts?: boolean;
   modules: ModuleConfig[];
 }
 
@@ -364,11 +366,28 @@ export interface PlacedCutPiece {
   cutShape?: 'rect' | 'trapezoid' | 'mitre';
   slopeLeftMm?: number;
   slopeRightMm?: number;
+  /** Façades débitées d'un seul tenant pour que le fil se suive (repère de la ligne de débit). */
+  grainMatchGroup?: string;
+}
+
+/** Chute réutilisable d'un panneau (trait de scie déduit), longueur dans le sens du panneau. */
+export interface BoardOffcut {
+  xMm: number;
+  yMm: number;
+  lengthMm: number;
+  widthMm: number;
 }
 
 export interface BoardLayout {
   boardIndex: number;
+  /** Zone principale (plus grande surface posée) : un panneau peut mêler plusieurs zones. */
   zone: 'visible' | 'front' | 'hidden';
+  /** Zones présentes sur le panneau (débit mutualisé par matériau et épaisseur). */
+  zones?: Array<'visible' | 'front' | 'hidden'>;
+  /** Chute du stock de l'utilisateur : déjà payée, hors devis. */
+  fromStock?: boolean;
+  /** Chutes réutilisables restant après débit (au moins 250 × 80 mm). */
+  offcuts?: BoardOffcut[];
   materialId: MaterialId;
   materialName: string;
   boardLengthMm: number;
