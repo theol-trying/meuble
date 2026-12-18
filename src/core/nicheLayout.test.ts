@@ -72,6 +72,7 @@ test('niche : grille de tailles et d’usages, aucune erreur et largeur totale r
               assert.equal(upper.reduce((a, m) => a + m.widthMm, 0), usableW, `${label} : étagères murales`);
             }
             assert.ok(plan.summary.length > 20 && plan.summary.length < 400, label);
+            assert.deepEqual(normalizeConfig(JSON.parse(JSON.stringify(cfg)))?.modules, cfg.modules, `${label} : relecture`);
             checked += 1;
           }
         }

@@ -539,7 +539,7 @@ export function computeStructuralChecks(config: FurnitureConfig): StructuralChec
         name: 'Tablette',
         materialId: isOpen ? config.visibleMaterialId : config.hiddenMaterialId,
         t: isOpen ? tVis : tHid,
-        depth: Math.max(140, carcassD - 30),
+        depth: Math.max(140, carcassD - moduleSlidingTrackMm(mod, config) - 30),
         loadKg: (levelKg * bayW) / innerW,
         permanent: true,
       });
