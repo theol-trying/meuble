@@ -1,3 +1,11 @@
+import {
+  joineryBomItems,
+  joineryFittingsEur,
+  joineryTools,
+  moduleJoinery,
+  resolveAssemblyMethod,
+  type JoineryCount,
+} from './assembly.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
 import type {
@@ -201,6 +209,28 @@ export function drawerSlideLengthMm(usableDepthMm: number): number {
 export function moduleDrawerDepthMm(mod: ModuleConfig, config: FurnitureConfig): number {
   const dims = getEffectiveModuleDims(mod, config);
   return moduleCarcassDepthMm(mod, config, dims.depthMm) - backPanelThicknessMm(config) - 10;
+}
+
+/** Ferrures d'assemblage d'un module (tourillons, excentriques ou vis confirmat), selon le mode choisi. */
+export function countModuleJoinery(mod: ModuleConfig, config: FurnitureConfig): JoineryCount {
+  const dims = getEffectiveModuleDims(mod, config);
+  return moduleJoinery(
+    resolveAssemblyMethod(config),
+    moduleCarcassDepthMm(mod, config, dims.depthMm),
+    mod.interior.verticalDividers,
+  );
+}
+
+/** Supplément de prix des excentriques ou vis confirmat (tourillons : compris dans le forfait visserie). */
+export function joineryHardwareEur(config: FurnitureConfig, tariff: SupplierHardwareTariff): number {
+  let cams = 0;
+  let screws = 0;
+  for (const mod of config.modules) {
+    const j = countModuleJoinery(mod, config);
+    cams += j.cams;
+    screws += j.screws;
+  }
+  return joineryFittingsEur({ cams, screws }, tariff);
 }
 
 export interface ModuleHardwareCount {
@@ -1104,6 +1134,7 @@ export function calculateProjectCost(
       hardwareMassKg += 3.5;
     }
   }
+  hardwareEur += joineryHardwareEur(config, activeHwTariff);
 
   if (config.baseStyle === 'pieds_bois' || config.baseStyle === 'pieds_epingle') {
     const legsCount = Math.max(4, config.modules.length * 2 + 2);
@@ -1250,8 +1281,12 @@ export function computeHardwareBom(
   const totalCutPieces = cutList.reduce((acc, r) => acc + r.qty, 0);
   const totalBoards = cost.boardsCount;
 
+  const assemblyMethod = resolveAssemblyMethod(config);
   let woodScrews4x35Qty = config.modules.length * 14;
-  let dowels8x30Qty = config.modules.length * 12;
+  // Tourillons : 3 par jonction de caisson (12 par module) et 4 par séparateur, comme avant le choix du mode.
+  let dowels8x30Qty = 0;
+  let camLocksQty = 0;
+  let confirmatScrewsQty = 0;
   let shelfPegs5mmQty = 0;
   let hingeCount = 0;
   let drawerSlidePairs = 0;
@@ -1270,7 +1305,10 @@ export function computeHardwareBom(
     const ft = mod.exterior.frontType;
     const bays = mod.interior.verticalDividers + 1;
     woodScrews4x35Qty += mod.interior.verticalDividers * 6;
-    dowels8x30Qty += mod.interior.verticalDividers * 4;
+    const joinery = countModuleJoinery(mod, config);
+    dowels8x30Qty += joinery.dowels;
+    camLocksQty += joinery.cams;
+    confirmatScrewsQty += joinery.screws;
     shelfPegs5mmQty += mod.interior.shelvesCount * bays * 4;
 
     const hw = countModuleHardware(mod, config);
@@ -1306,7 +1344,7 @@ export function computeHardwareBom(
   const tools: string[] = [
     'Visseuse sans fil + embouts PZ2 & PH2',
     'Mètre ruban + crayon menuisier + équerre à 90°',
-    'Forets bois Ø 3 mm (pré-perçage), Ø 5 mm (taquets) & Ø 8 mm (tourillons)',
+    ...joineryTools(assemblyMethod),
     'Serre-joints (×2 min.) pour maintien d’équerrage',
     'Colle à bois vinylique D3 + chiffon humide',
     'Niveau à bulle',
@@ -1329,7 +1367,7 @@ export function computeHardwareBom(
 
   const items: HardwareBomItem[] = [
     { id: 'screws', label: 'Vis bois tête fraisée', spec: '4 × 35 mm (ou 4 × 40 mm)', qty: woodScrews4x35Qty, unit: 'pcs' },
-    { id: 'dowels', label: 'Tourillons bois cannelés', spec: 'Ø 8 × 30 mm', qty: dowels8x30Qty, unit: 'pcs' },
+    ...joineryBomItems(assemblyMethod, { dowels: dowels8x30Qty, cams: camLocksQty, screws: confirmatScrewsQty }),
   ];
 
   if (interModuleBoltsQty > 0) {
@@ -1392,6 +1430,8 @@ export function computeHardwareBom(
     totalBoards,
     woodScrews4x35Qty,
     dowels8x30Qty,
+    camLocksQty,
+    confirmatScrewsQty,
     backNailsOrScrewsQty,
     interModuleBoltsQty,
     shelfPegs5mmQty,

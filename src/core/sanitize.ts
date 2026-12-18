@@ -2,6 +2,7 @@
 // liens de partage, fichiers importés et corps des requêtes API. Plutôt que de rejeter une donnée
 // incomplète, on la complète avec les valeurs par défaut et on borne chaque champ : l'application
 // ne doit jamais planter (écran blanc) sur une configuration abîmée ou malveillante.
+import { ASSEMBLY_METHODS } from './assembly.ts';
 import { createDefaultConfig } from './engine.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { createDefaultRoomContext } from './roomCollision.ts';
@@ -203,6 +204,7 @@ export function normalizeConfig(raw: unknown): FurnitureConfig | null {
     modules,
   };
   if (raw.layoutShape !== undefined) cfg.layoutShape = pick(raw.layoutShape, LAYOUT_SHAPES, 'linear');
+  if (raw.assemblyMethod !== undefined) cfg.assemblyMethod = pick(raw.assemblyMethod, ASSEMBLY_METHODS, 'tourillons');
   const filler = optNum(raw.cornerFillerMm, 0, 300);
   if (filler !== undefined) cfg.cornerFillerMm = filler;
   if (raw.mansardEnabled !== undefined) cfg.mansardEnabled = bool(raw.mansardEnabled, false);
