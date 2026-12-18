@@ -79,6 +79,46 @@ Les tests (`*.test.ts`, lancés par `node --test`) couvrent le moteur, les expor
 
 ## Déploiement sur Render (via GitHub)
 
+Service web (API + application), créé depuis le tableau de bord :
+
 - **Build Command** : `npm ci --include=dev && npm run build`
 - **Start Command** : `npm start`
 - **Health Check Path** : `/api/health`
+- **Variable** `CORS_ORIGINS` : adresse du site statique ci-dessous (voir étape 4).
+
+Sur l'offre gratuite, ce service s'endort après 15 minutes sans visite : la première ouverture attend alors 30 à 50 s. Il continue de servir l'application (les anciens liens restent valides), mais l'adresse à diffuser est celle du site statique.
+
+### Site statique (ouverture immédiate)
+
+Le site statique est servi par le CDN de Render : il ne s'endort jamais et l'application s'ouvre tout de suite. Seules la sauvegarde serveur des projets et les liens courts `?s=` passent par l'API du service web ; pendant son réveil, la bibliothèque affiche « Connexion au serveur… » et un lien `?s=` affiche « Réveil du serveur… » (jusqu'à environ une minute), sans bloquer l'application.
+
+1. **Créer le site** : tableau de bord Render → **New** → **Static Site** → choisir le même dépôt GitHub que le service web, branche `main`.
+   - **Name** : par exemple `atelier-modul-3d-statique` (l'adresse sera `https://<name>.onrender.com`, parfois avec un suffixe ajouté par Render).
+   - **Root Directory** : vide.
+   - **Build Command** : `npm ci --include=dev && npm run build`
+   - **Publish Directory** : `dist`
+   - **Environment Variables** : `VITE_API_URL` = `https://meuble-3ii0.onrender.com` (adresse du service web, sans barre finale) et `NODE_VERSION` = `24`.
+   - **Deploy Static Site**.
+2. **Réécriture** (menu du site → **Redirects/Rewrites** → **Add Rule**) : Source `/*`, Destination `/index.html`, Action **Rewrite**. Les fichiers existants (`/assets/…`) restent servis tels quels.
+3. **En-têtes** (menu du site → **Headers** → **Add Header**), mêmes protections que le serveur Express (`src/server/http.ts`) :
+
+   | Path | Name | Value |
+   |---|---|---|
+   | `/*` | `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://meuble-3ii0.onrender.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` |
+   | `/*` | `X-Content-Type-Options` | `nosniff` |
+   | `/*` | `Referrer-Policy` | `strict-origin-when-cross-origin` |
+   | `/*` | `X-Frame-Options` | `DENY` |
+   | `/*` | `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` |
+   | `/assets/*` | `Cache-Control` | `public, max-age=31536000, immutable` |
+   | `/` | `Cache-Control` | `no-cache` |
+   | `/index.html` | `Cache-Control` | `no-cache` |
+
+4. **Autoriser le site statique sur l'API** : service web `meuble-3ii0` → **Environment** → **Add Environment Variable** : `CORS_ORIGINS` = adresse exacte du site statique, par exemple `https://atelier-modul-3d-statique.onrender.com` (avec `https://`, sans barre finale ; plusieurs adresses séparées par des virgules) → **Save, rebuild, and deploy**.
+5. **Vérifier** : ouvrir l'adresse du site statique, puis **Mes projets** : « Connexion au serveur… » puis « Sauvegardés sur le serveur ». Un lien de partage créé depuis le site statique commence par son adresse.
+
+À savoir :
+
+- `VITE_API_URL` est lue au moment du build : après l'avoir modifiée, relancer un déploiement du site statique (**Manual Deploy** → **Deploy latest commit**). Elle ne doit pas être définie sur le service web, qui appelle sa propre API.
+- Si la CSP de `src/server/http.ts` change, reporter la même modification dans les en-têtes du site statique (le test `render.yaml` de `src/server/app.test.ts` vérifie la copie du fichier).
+- Les projets enregistrés dans le navigateur sont propres à chaque adresse : pour les retrouver sur le site statique, recopier le **code de synchronisation** de la bibliothèque (sauvegarde serveur active) ou passer par **Exporter** / **Importer** (`.json`).
+- `render.yaml` décrit les deux services (Blueprint). Les services actuels ayant été créés depuis le tableau de bord, ne pas l'appliquer en l'état via **New** → **Blueprint** : Render créerait un second service web.

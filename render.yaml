@@ -1,6 +1,7 @@
-# Blueprint Render (appliqué seulement si le service est créé depuis ce fichier ;
-# sinon les réglages réels sont ceux du tableau de bord Render).
+# Blueprint Render (appliqué seulement si les services sont créés depuis ce fichier ;
+# sinon les réglages réels sont ceux du tableau de bord Render, voir README « Site statique »).
 services:
+  # API + application (anciens liens). S'endort après 15 min sans visite sur l'offre gratuite.
   - type: web
     name: atelier-modul-3d
     runtime: node
@@ -12,4 +13,52 @@ services:
         value: production
       - key: NODE_VERSION
         value: "24"
+      # Adresse exacte du site statique (ex. https://atelier-modul-3d-statique.onrender.com), sans barre finale ;
+      # plusieurs adresses séparées par des virgules. Demandée à la création du Blueprint.
+      - key: CORS_ORIGINS
+        sync: false
     healthCheckPath: /api/health
+
+  # Application seule, servie par le CDN de Render : jamais endormie, ouverture immédiate.
+  # Seules la synchronisation des projets et les liens courts attendent le réveil de l'API.
+  - type: web
+    name: atelier-modul-3d-statique
+    runtime: static
+    buildCommand: npm ci --include=dev && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://meuble-3ii0.onrender.com
+      - key: NODE_VERSION
+        value: "24"
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    # Mêmes en-têtes que le serveur Express (src/server/http.ts), l'API en plus dans connect-src.
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://meuble-3ii0.onrender.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+      # Fichiers à empreinte de Vite : cache d'un an ; la page d'accueil est toujours revalidée.
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /
+        name: Cache-Control
+        value: no-cache
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache

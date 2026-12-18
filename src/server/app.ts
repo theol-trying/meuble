@@ -1,7 +1,7 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { rateLimit, securityHeaders } from './http.ts';
+import { apiCors, parseCorsOrigins, rateLimit, securityHeaders } from './http.ts';
 import { StorageUnavailableError, type KvStore } from './storage.ts';
 import {
   ApiError,
@@ -18,6 +18,8 @@ export interface AppOptions {
   /** Production : fichiers de `distPath` servis tels quels, CSP stricte. Sinon : Vite en middleware. */
   isProd: boolean;
   distPath: string;
+  /** Origines autorisées à appeler l'API depuis un autre site (site statique) ; défaut : variable CORS_ORIGINS. */
+  corsOrigins?: readonly string[];
 }
 
 type AsyncHandler = (req: Request, res: Response) => Promise<void>;
@@ -44,6 +46,8 @@ export async function createApp(options: AppOptions): Promise<Express> {
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // Render place un proxy devant l'application : req.ip = IP du visiteur
   app.use(securityHeaders(isProd));
+  // Avant tout le reste de /api : les erreurs (413, 429…) restent lisibles par le site statique.
+  app.use('/api', apiCors(options.corsOrigins ?? parseCorsOrigins(process.env.CORS_ORIGINS)));
   app.use('/api', express.json({ limit: '300kb' }));
 
   const readLimiter = rateLimit(60_000, 120);
