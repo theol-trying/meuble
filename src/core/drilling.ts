@@ -279,11 +279,11 @@ export function generate1To1DrillingSvg(
     const cams = sampleMarks(plan.jointLayout.camsMm);
     const dowels = sampleMarks(plan.jointLayout.dowelsMm);
     items.push(
-      `<text x="${ox}" y="${oy - 5}" font-family="sans-serif" font-size="4" font-weight="bold" fill="#18181b">EXCENTRIQUES O15 TYPE MINIFIX (B = ${B} mm · tige O5 · passage O8)</text>`,
+      `<text x="${ox}" y="${oy - 5}" font-family="sans-serif" font-size="4" font-weight="bold" fill="#18181b">EXCENTRIQUES Ø15 TYPE MINIFIX (B = ${B} mm · tige Ø5 · passage Ø8)</text>`,
     );
     // 1. Plateau / fond vu de la face intérieure : chant de jonction en haut (Y = 0), chant avant à gauche (X = 0).
     const py = oy + 7;
-    items.push(`<text x="${ox}" y="${py - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">1. PLATEAU ET FOND, FACE INTERIEURE : BOITIERS O15</text>`);
+    items.push(`<text x="${ox}" y="${py - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">1. PLATEAU ET FOND, FACE INTERIEURE : BOITIERS Ø15</text>`);
     items.push(`<rect x="${ox}" y="${py}" width="150" height="62" fill="#fafafa" stroke="#18181b" stroke-width="0.4" stroke-dasharray="3 2" />`);
     items.push(`<line x1="${ox}" y1="${py}" x2="${ox + 150}" y2="${py}" stroke="#18181b" stroke-width="0.9" />`);
     items.push(`<line x1="${ox}" y1="${py}" x2="${ox}" y2="${py + 62}" stroke="#18181b" stroke-width="0.9" />`);
@@ -298,18 +298,18 @@ export function generate1To1DrillingSvg(
       items.push(`<line x1="${cx}" y1="${cy - 10}" x2="${cx}" y2="${cy + 10}" stroke="#dc2626" stroke-width="0.25" />`);
       items.push(`<circle cx="${cx}" cy="${cy}" r="0.7" fill="#dc2626" />`);
       if (i > 0) return; // cotes écrites une fois (jonctions peu profondes : deux boîtiers sur l'échantillon)
-      items.push(`<text x="${cx + 11}" y="${cy - 1}" font-family="monospace" font-size="2.8" font-weight="bold" fill="#18181b">X=${x} · Y=${B} · Forstner O15</text>`);
+      items.push(`<text x="${cx + 11}" y="${cy - 1}" font-family="monospace" font-size="2.8" font-weight="bold" fill="#18181b">X=${x} · Y=${B} · Forstner Ø15</text>`);
       items.push(`<text x="${cx + 11}" y="${cy + 3}" font-family="monospace" font-size="2.6" fill="#18181b">prof. ${frNum(camHousingDepthMm(tTop))} mm (plateau ${tTop}) / ${frNum(camHousingDepthMm(tBottom))} mm (fond ${tBottom})</text>`);
     });
     for (const x of dowels) {
       items.push(`<rect x="${ox + x - 4}" y="${py}" width="8" height="15" fill="none" stroke="#18181b" stroke-width="0.35" stroke-dasharray="1 1" />`);
-      items.push(`<text x="${ox + x + 6}" y="${py + 10}" font-family="monospace" font-size="2.6" fill="#18181b">Tourillon O8 (chant)</text>`);
+      items.push(`<text x="${ox + x + 6}" y="${py + 10}" font-family="monospace" font-size="2.6" fill="#18181b">Tourillon Ø8 (chant)</text>`);
     }
-    items.push(`<text x="${ox + 4}" y="${py + 50}" font-family="monospace" font-size="2.8" fill="#1d4ed8">Pointilles bleus : passage O8 dans le chant, a mi-epaisseur, prof. ${CAM_SPEC.edgeBoreDepthMm} mm</text>`);
+    items.push(`<text x="${ox + 4}" y="${py + 50}" font-family="monospace" font-size="2.8" fill="#1d4ed8">Pointilles bleus : passage Ø8 dans le chant, a mi-epaisseur, prof. ${CAM_SPEC.edgeBoreDepthMm} mm</text>`);
 
     // 2. Joue vue de la face intérieure : bord haut (ou bas) en haut du gabarit.
     const jy = py + 80;
-    items.push(`<text x="${ox}" y="${jy - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">2. JOUE, FACE INTERIEURE : TIGES O5 (BORD HAUT OU BAS)</text>`);
+    items.push(`<text x="${ox}" y="${jy - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">2. JOUE, FACE INTERIEURE : TIGES Ø5 (BORD HAUT OU BAS)</text>`);
     items.push(`<rect x="${ox}" y="${jy}" width="150" height="40" fill="#fafafa" stroke="#18181b" stroke-width="0.4" stroke-dasharray="3 2" />`);
     items.push(`<line x1="${ox}" y1="${jy}" x2="${ox + 150}" y2="${jy}" stroke="#18181b" stroke-width="0.9" />`);
     items.push(`<line x1="${ox}" y1="${jy}" x2="${ox}" y2="${jy + 40}" stroke="#18181b" stroke-width="0.9" />`);
@@ -322,8 +322,8 @@ export function generate1To1DrillingSvg(
     for (const x of dowels) {
       items.push(`<circle cx="${ox + x}" cy="${axisY}" r="4" fill="#ffffff" stroke="#18181b" stroke-width="0.45" />`);
     }
-    items.push(`<text x="${ox + 4}" y="${jy + 24}" font-family="monospace" font-size="2.8" fill="#18181b">Tige : O${CAM_SPEC.boltHoleDiameterMm} prof. ${CAM_SPEC.boltHoleDepthMm} mm, axe a ${frNum(tTop / 2)} mm du bord haut</text>`);
-    items.push(`<text x="${ox + 4}" y="${jy + 29}" font-family="monospace" font-size="2.8" fill="#18181b">(a ${frNum(tBottom / 2)} mm du bord bas, mi-epaisseur du fond)${dowels.length > 0 ? ' · tourillon O8 prof. 12' : ''}</text>`);
+    items.push(`<text x="${ox + 4}" y="${jy + 24}" font-family="monospace" font-size="2.8" fill="#18181b">Tige : Ø${CAM_SPEC.boltHoleDiameterMm} prof. ${CAM_SPEC.boltHoleDepthMm} mm, axe a ${frNum(tTop / 2)} mm du bord haut</text>`);
+    items.push(`<text x="${ox + 4}" y="${jy + 29}" font-family="monospace" font-size="2.8" fill="#18181b">(a ${frNum(tBottom / 2)} mm du bord bas, mi-epaisseur du fond)${dowels.length > 0 ? ' · tourillon Ø8 prof. 12' : ''}</text>`);
 
     // 3. Positions réelles du module (gabarit symétrique).
     const ty = jy + 54;
@@ -331,7 +331,7 @@ export function generate1To1DrillingSvg(
       `Jonction de ${plan.carcassDepthMm} mm, positions depuis le chant avant :`,
       `excentriques X = ${plan.jointLayout.camsMm.join(' · ')} mm${plan.jointLayout.dowelsMm.length > 0 ? ` ; tourillons X = ${plan.jointLayout.dowelsMm.join(' · ')} mm` : ''}`,
       'Gabarit symetrique : le retourner contre le chant arriere pour les derniers points.',
-      'Ordre : boitiers O15 (butee de profondeur), passages O8, tiges, puis 1/2 tour.',
+      'Ordre : boitiers Ø15 (butee de profondeur), passages Ø8, tiges, puis 1/2 tour.',
       'Cotes usuelles Minifix 15 : verifier la notice des ferrures achetees.',
     ];
     lines.forEach((l, i) => {
@@ -343,7 +343,7 @@ export function generate1To1DrillingSvg(
     const screws = sampleMarks(plan.jointLayout.screwsMm);
     const pilot = confirmatPilotDepthMm(plan.cheekThicknessMm);
     items.push(
-      `<text x="${ox}" y="${oy - 5}" font-family="sans-serif" font-size="4" font-weight="bold" fill="#18181b">VIS CONFIRMAT 7x50 (foret etage O5 / O7 + fraisure O10)</text>`,
+      `<text x="${ox}" y="${oy - 5}" font-family="sans-serif" font-size="4" font-weight="bold" fill="#18181b">VIS CONFIRMAT 7x50 (foret etage Ø5 / Ø7 + fraisure Ø10)</text>`,
     );
     // 1. Joue vue de l'extérieur : bord haut (ou bas) en haut, chant avant à gauche.
     const py = oy + 7;
@@ -361,7 +361,7 @@ export function generate1To1DrillingSvg(
       items.push(`<line x1="${cx - 7}" y1="${axisY}" x2="${cx + 7}" y2="${axisY}" stroke="#dc2626" stroke-width="0.25" />`);
       items.push(`<line x1="${cx}" y1="${axisY - 7}" x2="${cx}" y2="${axisY + 7}" stroke="#dc2626" stroke-width="0.25" />`);
       items.push(`<circle cx="${cx}" cy="${axisY}" r="0.6" fill="#dc2626" />`);
-      items.push(`<text x="${cx + 9}" y="${axisY + 1}" font-family="monospace" font-size="2.8" font-weight="bold" fill="#18181b">X=${x} · O7 traversant + fraisure O10</text>`);
+      items.push(`<text x="${cx + 7}" y="${axisY + 9}" font-family="monospace" font-size="2.8" font-weight="bold" fill="#18181b">X=${x} · Ø7 traversant + fraisure Ø10</text>`);
     }
     items.push(`<text x="${ox + 4}" y="${py + 30}" font-family="monospace" font-size="2.8" fill="#18181b">Axe a ${frNum(tTop / 2)} mm du bord haut (mi-epaisseur du plateau ${tTop} mm)</text>`);
     items.push(`<text x="${ox + 4}" y="${py + 35}" font-family="monospace" font-size="2.8" fill="#18181b">et a ${frNum(tBottom / 2)} mm du bord bas (mi-epaisseur du fond ${tBottom} mm)</text>`);
@@ -369,14 +369,14 @@ export function generate1To1DrillingSvg(
     // 2. Chant de la pièce assemblée, à l'échelle de son épaisseur.
     const ey = py + 68;
     const stripH = Math.max(12, tTop);
-    items.push(`<text x="${ox}" y="${ey - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">2. CHANT DU PLATEAU OU DU FOND : AVANT-TROU O5</text>`);
+    items.push(`<text x="${ox}" y="${ey - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">2. CHANT DU PLATEAU OU DU FOND : AVANT-TROU Ø5</text>`);
     items.push(`<rect x="${ox}" y="${ey}" width="150" height="${stripH}" fill="#fef3c7" fill-opacity="0.4" stroke="#18181b" stroke-width="0.6" />`);
     items.push(`<line x1="${ox}" y1="${ey + stripH / 2}" x2="${ox + 150}" y2="${ey + stripH / 2}" stroke="#dc2626" stroke-width="0.3" stroke-dasharray="2 1.5" />`);
     for (const x of screws) {
       items.push(`<circle cx="${ox + x}" cy="${ey + stripH / 2}" r="${CONFIRMAT_SPEC.pilotDiameterMm / 2}" fill="#ffffff" stroke="#18181b" stroke-width="0.5" />`);
       items.push(`<circle cx="${ox + x}" cy="${ey + stripH / 2}" r="0.6" fill="#dc2626" />`);
     }
-    items.push(`<text x="${ox + 4}" y="${ey + stripH + 6}" font-family="monospace" font-size="2.8" fill="#18181b">O5 a mi-epaisseur, prof. ${pilot} mm (vis de ${CONFIRMAT_SPEC.lengthMm} mm - joue de ${plan.cheekThicknessMm} mm + 2)</text>`);
+    items.push(`<text x="${ox + 4}" y="${ey + stripH + 6}" font-family="monospace" font-size="2.8" fill="#18181b">Ø5 a mi-epaisseur, prof. ${pilot} mm (vis de ${CONFIRMAT_SPEC.lengthMm} mm - joue de ${plan.cheekThicknessMm} mm + 2)</text>`);
 
     // 3. Positions réelles du module (gabarit symétrique).
     const ty = ey + stripH + 20;
@@ -384,7 +384,7 @@ export function generate1To1DrillingSvg(
       `Jonction de ${plan.carcassDepthMm} mm, positions depuis le chant avant :`,
       `vis X = ${plan.jointLayout.screwsMm.join(' · ')} mm (${CONFIRMAT_SPEC.edgeMarginMm} mm des bords, entraxe ${CONFIRMAT_SPEC.maxSpacingMm} mm max)`,
       'Gabarit symetrique : le retourner contre le chant arriere pour les derniers points.',
-      'Serrer les deux pieces d equerre, percer d une seule passe au foret etage.',
+      'Serrer les deux pieces d’equerre, percer d’une seule passe au foret etage.',
       'Poser un cache-vis sur chaque tete visible.',
     ];
     lines.forEach((l, i) => {
@@ -554,7 +554,7 @@ function buildSpliceCheekPageSvg(
       items.push(`<circle cx="${ox + dx}" cy="${dowelY}" r="4" fill="#ffffff" stroke="#18181b" stroke-width="0.5" />`);
       items.push(`<circle cx="${ox + dx}" cy="${dowelY}" r="0.7" fill="#dc2626" />`);
     }
-    const what = isCam ? 'Tiges excentriques O5 + tourillons O8' : 'Vis confirmat : O7 traversant + fraisure O10';
+    const what = isCam ? 'Tiges excentriques Ø5 + tourillons Ø8' : 'Vis confirmat : Ø7 traversant + fraisure Ø10';
     items.push(
       `<text x="${ox + 4}" y="${half === 'A' ? dowelY - 6 : dowelY + 8}" font-family="monospace" font-size="2.8" fill="#18181b">${what} (${rowLabel})</text>`,
     );
