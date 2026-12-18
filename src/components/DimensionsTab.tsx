@@ -18,6 +18,7 @@ import type {
   ModuleWing,
   StructuralCheck,
 } from '../core/types';
+import { AssemblyMethodSection } from './AssemblyMethodSection';
 
 interface DimensionsTabProps {
   config: FurnitureConfig;
@@ -888,6 +889,8 @@ export function DimensionsTab({
                 />
                 <span>Passe-câble arrière Ø60 mm (Hi-Fi / TV / Bureau)</span>
               </label>
+
+              <AssemblyMethodSection config={config} onChangeConfig={onChangeConfig} />
 
               {selectedStruct && (
                 <div

@@ -1,19 +1,22 @@
 import { useMemo, useState } from 'react';
 import { BookOpen, Download, Printer, Ruler } from 'lucide-react';
+import { resolveAssemblyMethod } from '../core/assembly';
 import {
   computeModuleDrillingPlans,
   generate1To1DrillingSvg,
   generateAllDrillingTemplatePages,
   type DrillingTemplateKind,
 } from '../core/drilling';
-import type { FurnitureConfig } from '../core/types';
+import type { AssemblyMethod, FurnitureConfig } from '../core/types';
 import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface DrillingTemplatesSectionProps {
   config: FurnitureConfig;
 }
 
-const TEMPLATE_TABS: Array<{ id: DrillingTemplateKind; label: string; spec: string }> = [
+type TemplateTab = { id: DrillingTemplateKind; label: string; spec: string };
+
+const TEMPLATE_TABS: TemplateTab[] = [
   {
     id: 'hinge_35',
     label: 'Charnière Ø35 mm & Embase',
@@ -24,12 +27,37 @@ const TEMPLATE_TABS: Array<{ id: DrillingTemplateKind; label: string; spec: stri
     label: 'Crémaillère Système 32',
     spec: 'Perçages Ø5 mm au pas vertical de 32 mm · recul chant 37 mm',
   },
-  {
-    id: 'dowels_8',
-    label: 'Tourillons Ø8×30 mm',
-    spec: 'Centrage mi-épaisseur sur chants · entraxes 32 / 96 / 128 mm',
-  },
 ];
+
+/** Gabarits d'assemblage proposés selon le mode choisi (cotes détaillées dans core/assembly.ts). */
+const JOINERY_TABS: Record<AssemblyMethod, TemplateTab[]> = {
+  tourillons: [
+    {
+      id: 'dowels_8',
+      label: 'Tourillons Ø8×30 mm',
+      spec: 'Centrage mi-épaisseur sur chants · entraxes 32 / 96 / 128 mm',
+    },
+  ],
+  excentriques: [
+    {
+      id: 'cam_15',
+      label: 'Excentriques Ø15',
+      spec: 'Boîtier Ø15 à 24 mm du chant (prof. 12 à 13,5 mm) · passage Ø8 dans le chant · tige Ø5 × 11 mm',
+    },
+    {
+      id: 'dowels_8',
+      label: 'Tourillons d’alignement',
+      spec: 'Ø8 × 30 mm à mi-épaisseur, posés sans colle entre deux excentriques',
+    },
+  ],
+  vis_confirmat: [
+    {
+      id: 'confirmat_7',
+      label: 'Vis confirmat 7×50',
+      spec: 'Foret étagé : Ø7 à travers la joue + fraisure Ø10, puis Ø5 dans le chant · 50 mm des bords',
+    },
+  ],
+};
 
 export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionProps) {
   const plans = useMemo(() => computeModuleDrillingPlans(config), [config]);
@@ -38,18 +66,22 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
   const [bookletMode, setBookletMode] = useState<boolean>(false);
 
   const activePlan = plans.find((p) => p.moduleId === selectedModId) ?? plans[0];
+  const method = resolveAssemblyMethod(config);
+  const tabs = [...TEMPLATE_TABS, ...JOINERY_TABS[method]];
+  // Un gabarit qui ne correspond plus au mode choisi retombe sur les charnières.
+  const activeKind: DrillingTemplateKind = tabs.some((t) => t.id === templateKind) ? templateKind : 'hinge_35';
 
   const activeThicknessMm =
-    templateKind === 'hinge_35'
+    activeKind === 'hinge_35'
       ? config.frontThicknessMm
-      : templateKind === 'system_32'
-        ? config.visibleThicknessMm
-        : config.hiddenThicknessMm;
+      : activeKind === 'dowels_8'
+        ? config.hiddenThicknessMm
+        : config.visibleThicknessMm;
 
   const svgString = useMemo(() => {
     if (!activePlan) return '';
-    return generate1To1DrillingSvg(activePlan, templateKind, activeThicknessMm);
-  }, [activePlan, templateKind, activeThicknessMm]);
+    return generate1To1DrillingSvg(activePlan, activeKind, activeThicknessMm);
+  }, [activePlan, activeKind, activeThicknessMm]);
 
   const bookletPages = useMemo(
     () => generateAllDrillingTemplatePages(config),
@@ -65,7 +97,7 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
 
   const downloadSvgTemplate = () => {
     const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    triggerBlobDownload(blob, `gabarit-1-1-${templateKind}-${activePlan.moduleId}.svg`);
+    triggerBlobDownload(blob, `gabarit-1-1-${activeKind}-${activePlan.moduleId}.svg`);
   };
 
   const print1To1Pdf = (useBooklet = false) => {
@@ -82,7 +114,13 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
     window.setTimeout(reset, 2000);
   };
 
-  const activeSpec = TEMPLATE_TABS.find((t) => t.id === templateKind)?.spec ?? '';
+  const activeSpec = tabs.find((t) => t.id === activeKind)?.spec ?? '';
+  const joineryCard =
+    method === 'excentriques'
+      ? { label: 'Excentriques Ø15', value: `${activePlan.jointLayout.camsMm.length * 2} tiges / joue` }
+      : method === 'vis_confirmat'
+        ? { label: 'Vis confirmat 7×50', value: `${activePlan.jointLayout.screwsMm.length * 2} vis / joue` }
+        : { label: 'Tourillons Ø8×30', value: `${activePlan.dowelHoles.length} trous / joue` };
 
   return (
     <section
@@ -190,14 +228,15 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
             </div>
 
             <div className="flex flex-wrap items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg">
-              {TEMPLATE_TABS.map((tab) => (
+              {tabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   data-testid={`btn-template-${tab.id}`}
                   onClick={() => setTemplateKind(tab.id)}
+                  aria-pressed={activeKind === tab.id}
                   className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
-                    templateKind === tab.id
+                    activeKind === tab.id
                       ? 'bg-white dark:bg-zinc-900 text-zinc-950 dark:text-zinc-50 shadow-xs'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
                   }`}
@@ -215,9 +254,9 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
                 <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100">{activeSpec}</div>
                 <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
                   <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg p-2">
-                    <span className="text-zinc-500 block">Tourillons Ø8×30</span>
+                    <span className="text-zinc-500 block">{joineryCard.label}</span>
                     <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                      {activePlan.dowelHoles.length} trous / joue
+                      {joineryCard.value}
                     </span>
                   </div>
                   <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg p-2">
@@ -247,11 +286,13 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
                 </div>
                 <div className="max-h-64 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800 text-[11px]">
                   {[
-                    ...(templateKind === 'hinge_35'
+                    ...(activeKind === 'hinge_35'
                       ? [...activePlan.hingeCups, ...activePlan.hingePlateHoles]
-                      : templateKind === 'system_32'
+                      : activeKind === 'system_32'
                         ? activePlan.system32Holes.slice(0, 14)
-                        : activePlan.dowelHoles),
+                        : activeKind === 'dowels_8'
+                          ? activePlan.dowelHoles
+                          : activePlan.joineryHoles),
                   ].map((h, i) => (
                     <div key={`${h.label}-${i}`} className="px-3 py-1.5 flex items-center justify-between gap-2">
                       <span className="text-zinc-700 dark:text-zinc-300 truncate">{h.label}</span>
@@ -260,7 +301,7 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
                       </span>
                     </div>
                   ))}
-                  {templateKind === 'hinge_35' && activePlan.hingeCups.length === 0 && (
+                  {activeKind === 'hinge_35' && activePlan.hingeCups.length === 0 && (
                     <div className="px-3 py-3 text-zinc-500">
                       Ce compartiment est une niche ou un bloc tiroirs sans charnière Ø35 mm — le gabarit ci-contre reste utilisable pour percer des façades standards.
                     </div>
