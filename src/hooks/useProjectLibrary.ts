@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STARTER_PROJECT_PRESETS } from '../core/presets';
 import { normalizeProfile, normalizeSavedProject } from '../core/sanitize';
 import type { AtelierUserProfile, SavedProject } from '../core/types';
+import { apiUrl, fetchWithWakeRetry, isWakingResponse, ServerUnreachableError } from '../lib/apiBase';
 import { randomHexId, randomToken, readJson, readString, STORAGE_KEYS, writeJson, writeString } from '../lib/browserStorage';
 import { mergeProjects } from '../lib/projectMerge';
 
@@ -13,6 +14,8 @@ export const DEFAULT_PROFILES: AtelierUserProfile[] = [
 ];
 
 export interface ServerHealth {
+  /** checking : premier contact en cours (le serveur peut être en train de se réveiller). */
+  status: 'checking' | 'online' | 'offline';
   reachable: boolean;
   storage: string | null;
   durable: boolean;
@@ -20,6 +23,7 @@ export interface ServerHealth {
 
 export type SyncState =
   | { kind: 'local' }
+  | { kind: 'connecting' }
   | { kind: 'syncing' }
   | { kind: 'synced'; atIso: string }
   | { kind: 'error'; message: string };
@@ -28,6 +32,10 @@ interface WorkspaceCredentials {
   id: string;
   key: string;
 }
+
+/** Temps laissé au serveur endormi pour se réveiller avant d'annoncer un échec. */
+const WAKE_BUDGET_MS = 90_000;
+const UNREACHABLE_MESSAGE = 'serveur injoignable pour le moment, réessayez dans un instant';
 
 const WORKSPACE_CODE_RE = /^([A-Za-z0-9-]{16,64})\.([A-Za-z0-9_-]{32,128})$/;
 
@@ -66,30 +74,63 @@ function loadWorkspace(): WorkspaceCredentials | null {
   return null;
 }
 
-async function api<T>(url: string, creds: WorkspaceCredentials, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', 'X-Workspace-Key': creds.key, ...(init.headers ?? {}) },
-  });
-  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(body.error || `Erreur serveur (${res.status})`);
+/** Appel de l'API d'un espace ; patiente pendant le réveil du serveur (`onWaking` prévenu). */
+async function api<T>(path: string, creds: WorkspaceCredentials, init: RequestInit = {}, onWaking?: () => void): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetchWithWakeRetry(
+      apiUrl(path),
+      { ...init, headers: { 'Content-Type': 'application/json', 'X-Workspace-Key': creds.key, ...(init.headers ?? {}) } },
+      { budgetMs: WAKE_BUDGET_MS, onRetry: onWaking },
+    );
+  } catch (err) {
+    throw err instanceof ServerUnreachableError ? new Error(UNREACHABLE_MESSAGE) : err;
+  }
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+  // Réponse non JSON (page d'attente de l'hébergeur) : jamais prise pour un succès.
+  if (!res.ok || body === null) {
+    throw new Error(body?.error || (isWakingResponse(res) ? UNREACHABLE_MESSAGE : `Erreur serveur (${res.status})`));
+  }
   return body;
 }
 
+const OFFLINE: ServerHealth = { status: 'offline', reachable: false, storage: null, durable: false };
+
+/** État du serveur, vérifié en arrière-plan : n'empêche jamais l'application de s'afficher. */
 export function useServerHealth(): ServerHealth {
-  const [health, setHealth] = useState<ServerHealth>({ reachable: false, storage: null, durable: false });
+  const [health, setHealth] = useState<ServerHealth>({ ...OFFLINE, status: 'checking' });
+  const [round, setRound] = useState(0);
+
   useEffect(() => {
-    let cancelled = false;
-    fetch('/api/health')
+    const controller = new AbortController();
+    fetchWithWakeRetry(apiUrl('/api/health'), {}, { budgetMs: WAKE_BUDGET_MS, signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((h: { storage?: string; durable?: boolean } | null) => {
-        if (!cancelled && h) setHealth({ reachable: true, storage: h.storage ?? null, durable: h.durable === true });
+        if (controller.signal.aborted) return;
+        setHealth(h ? { status: 'online', reachable: true, storage: h.storage ?? null, durable: h.durable === true } : OFFLINE);
       })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
+      .catch(() => {
+        if (!controller.signal.aborted) setHealth(OFFLINE);
+      });
+    return () => controller.abort();
+  }, [round]);
+
+  // Serveur resté injoignable : nouvelle tentative au retour du réseau ou quand l'onglet redevient visible.
+  useEffect(() => {
+    if (health.status !== 'offline') return;
+    const retry = () => {
+      if (document.visibilityState !== 'visible') return;
+      setHealth((h) => ({ ...h, status: 'checking' }));
+      setRound((n) => n + 1);
     };
-  }, []);
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [health.status]);
+
   return health;
 }
 
@@ -129,15 +170,19 @@ export function useProjectLibrary(health: ServerHealth) {
     return creds;
   }, [workspace]);
 
+  const showWaking = useCallback(() => setSyncState({ kind: 'connecting' }), []);
+
   const pushProject = useCallback(
     async (project: SavedProject) => {
       const creds = ensureWorkspace();
-      await api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(project.id)}`, creds, {
-        method: 'PUT',
-        body: JSON.stringify({ project }),
-      });
+      await api(
+        `/api/workspaces/${creds.id}/projects/${encodeURIComponent(project.id)}`,
+        creds,
+        { method: 'PUT', body: JSON.stringify({ project }) },
+        showWaking,
+      );
     },
-    [ensureWorkspace],
+    [ensureWorkspace, showWaking],
   );
 
   const projectsRef = useRef(projects);
@@ -152,11 +197,16 @@ export function useProjectLibrary(health: ServerHealth) {
     setSyncState({ kind: 'syncing' });
     try {
       for (const id of [...deletedIds.current]) {
-        await api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(id)}`, creds, { method: 'DELETE' });
+        await api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(id)}`, creds, { method: 'DELETE' }, showWaking);
         deletedIds.current.delete(id);
       }
       persistDeleted();
-      const { projects: remoteRaw } = await api<{ projects: unknown[] }>(`/api/workspaces/${creds.id}/projects`, creds);
+      const { projects: remoteRaw } = await api<{ projects: unknown[] }>(
+        `/api/workspaces/${creds.id}/projects`,
+        creds,
+        {},
+        showWaking,
+      );
       const remote = (Array.isArray(remoteRaw) ? remoteRaw : [])
         .map(normalizeSavedProject)
         .filter((p): p is SavedProject => p !== null);
@@ -167,7 +217,7 @@ export function useProjectLibrary(health: ServerHealth) {
     } catch (err) {
       setSyncState({ kind: 'error', message: err instanceof Error ? err.message : 'Synchronisation impossible' });
     }
-  }, [syncEnabled, ensureWorkspace, pushProject]);
+  }, [syncEnabled, ensureWorkspace, pushProject, showWaking]);
 
   // Synchronisation au chargement (et quand le serveur se révèle durable), puis à chaque changement d'espace.
   useEffect(() => {
@@ -193,18 +243,21 @@ export function useProjectLibrary(health: ServerHealth) {
   const deleteProject = useCallback(
     (id: string) => {
       setProjects((prev) => prev.filter((p) => p.id !== id));
-      if (!syncEnabled) return;
+      // Espace déjà synchronisé mais serveur pas encore joint (réveil) : suppression rejouée à la synchronisation.
+      if (!syncEnabled && !workspace) return;
       deletedIds.current.add(id);
       persistDeleted();
+      if (!syncEnabled) return;
       const creds = ensureWorkspace();
-      api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(id)}`, creds, { method: 'DELETE' })
+      api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(id)}`, creds, { method: 'DELETE' }, showWaking)
         .then(() => {
           deletedIds.current.delete(id);
           persistDeleted();
+          setSyncState({ kind: 'synced', atIso: new Date().toISOString() });
         })
         .catch(() => setSyncState({ kind: 'error', message: 'Suppression en attente (serveur injoignable)' }));
     },
-    [syncEnabled, ensureWorkspace],
+    [syncEnabled, workspace, ensureWorkspace, showWaking],
   );
 
   /** Ajoute les projets d'un fichier exporté ; renvoie le nombre de projets importés. */
@@ -224,7 +277,14 @@ export function useProjectLibrary(health: ServerHealth) {
       const valid = list.map(normalizeSavedProject).filter((p): p is SavedProject => p !== null && !p.id.startsWith('preset-'));
       const next = mergeProjects(valid, projectsRef.current, new Set()).merged;
       setProjects(next);
-      if (syncEnabled) for (const p of valid) void pushProject(p).catch(() => undefined);
+      if (syncEnabled && valid.length > 0) {
+        setSyncState({ kind: 'syncing' });
+        Promise.all(valid.map((p) => pushProject(p)))
+          .then(() => setSyncState({ kind: 'synced', atIso: new Date().toISOString() }))
+          .catch((err: unknown) =>
+            setSyncState({ kind: 'error', message: err instanceof Error ? err.message : 'Envoi impossible' }),
+          );
+      }
       return { imported: valid.length, rejected: list.length - valid.length };
     },
     [syncEnabled, pushProject],
@@ -262,6 +322,9 @@ export function useProjectLibrary(health: ServerHealth) {
     return true;
   }, []);
 
+  // Premier contact avec un serveur peut-être endormi : « connexion au serveur… » plutôt que « navigateur uniquement ».
+  const visibleSyncState: SyncState = health.status === 'checking' && syncState.kind === 'local' ? { kind: 'connecting' } : syncState;
+
   return {
     projects,
     presets: STARTER_PROJECT_PRESETS,
@@ -273,7 +336,7 @@ export function useProjectLibrary(health: ServerHealth) {
     deleteProject,
     importProjects,
     exportProjectsJson,
-    syncState,
+    syncState: visibleSyncState,
     syncEnabled,
     storageFull,
     syncNow,

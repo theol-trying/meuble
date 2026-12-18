@@ -43,6 +43,38 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
+/** Variable CORS_ORIGINS : origines séparées par des virgules (ex. adresse du site statique). */
+export function parseCorsOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return [...new Set(raw.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean))];
+}
+
+/**
+ * CORS de l'API : origines listées (correspondance exacte) et même origine, sans cookies.
+ * Une origine refusée n'obtient aucun en-tête (le navigateur bloque la lecture) et son prévol reçoit 403.
+ */
+export function apiCors(allowedOrigins: readonly string[]) {
+  const allowed = new Set(allowedOrigins);
+  return (req: Request, res: Response, next: NextFunction) => {
+    res.vary('Origin');
+    const origin = req.get('origin');
+    const permitted = origin !== undefined && (allowed.has(origin) || origin === `${req.protocol}://${req.get('host')}`);
+    if (permitted) res.setHeader('Access-Control-Allow-Origin', origin);
+    if (req.method !== 'OPTIONS' || origin === undefined || !req.get('access-control-request-method')) {
+      next();
+      return;
+    }
+    if (!permitted) {
+      res.status(403).json({ error: 'Origine non autorisée' });
+      return;
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, DELETE, POST');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Workspace-Key');
+    res.setHeader('Access-Control-Max-Age', '600');
+    res.status(204).end();
+  };
+}
+
 export function securityHeaders(withCsp: boolean) {
   return (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');

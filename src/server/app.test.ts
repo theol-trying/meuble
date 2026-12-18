@@ -6,18 +6,19 @@ import path from 'node:path';
 import test from 'node:test';
 import { createDefaultConfig } from '../core/engine.ts';
 import { createApp } from './app.ts';
+import { parseCorsOrigins } from './http.ts';
 import { createMemoryStore } from './storage.ts';
 
 const WS = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const KEY = 'k'.repeat(43);
 
 /** Démarre l'application de production sur un port libre, avec un faux dossier `dist`. */
-async function startTestServer(durable: boolean) {
+async function startTestServer(durable: boolean, corsOrigins?: string[]) {
   const distPath = fs.mkdtempSync(path.join(os.tmpdir(), 'atelier-dist-'));
   fs.mkdirSync(path.join(distPath, 'assets'));
   fs.writeFileSync(path.join(distPath, 'index.html'), '<!doctype html><title>Atelier</title>');
   fs.writeFileSync(path.join(distPath, 'assets', 'app-abc.js'), 'console.log(1)');
-  const app = await createApp({ store: createMemoryStore(durable), isProd: true, distPath });
+  const app = await createApp({ store: createMemoryStore(durable), isProd: true, distPath, corsOrigins });
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', () => resolve()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -113,6 +114,119 @@ test('API HTTP : stockage non durable → pas de lien court, application servie'
     const asset = await fetch(`${srv.base}/assets/app-abc.js`);
     assert.match(asset.headers.get('cache-control') ?? '', /immutable/);
     assert.equal((await fetch(`${srv.base}/assets/absent.js`)).status, 404);
+  } finally {
+    await srv.close();
+  }
+});
+
+const STATIC_SITE = 'https://atelier-statique.example.org';
+
+test('CORS : variable CORS_ORIGINS découpée et nettoyée', () => {
+  assert.deepEqual(parseCorsOrigins(undefined), []);
+  assert.deepEqual(parseCorsOrigins(' https://a.example.org/ , ,https://b.example.org,https://a.example.org'), [
+    'https://a.example.org',
+    'https://b.example.org',
+  ]);
+});
+
+test('CORS : origine autorisée, refusée, même origine et prévol, sur /api seulement', async () => {
+  const srv = await startTestServer(true, [STATIC_SITE]);
+  try {
+    // Origine déclarée : en-tête renvoyé, jamais de cookies.
+    const ok = await fetch(`${srv.base}/api/health`, { headers: { Origin: STATIC_SITE } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('access-control-allow-origin'), STATIC_SITE);
+    assert.match(ok.headers.get('vary') ?? '', /Origin/);
+    assert.equal(ok.headers.get('access-control-allow-credentials'), null);
+
+    // Origine inconnue (y compris une variante proche) : aucun en-tête, le navigateur bloque la lecture.
+    for (const origin of ['https://pirate.example.org', `${STATIC_SITE}.evil.example`, 'http://atelier-statique.example.org']) {
+      const refused = await fetch(`${srv.base}/api/health`, { headers: { Origin: origin } });
+      assert.equal(refused.headers.get('access-control-allow-origin'), null, origin);
+    }
+
+    // Même origine : toujours acceptée.
+    const same = await fetch(`${srv.base}/api/health`, { headers: { Origin: srv.base } });
+    assert.equal(same.headers.get('access-control-allow-origin'), srv.base);
+
+    // Prévol d'un enregistrement de projet (en-tête X-Workspace-Key).
+    const preflight = await fetch(`${srv.base}/api/workspaces/${WS}/projects/${project.id}`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: STATIC_SITE,
+        'Access-Control-Request-Method': 'PUT',
+        'Access-Control-Request-Headers': 'content-type,x-workspace-key',
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), STATIC_SITE);
+    const methods = preflight.headers.get('access-control-allow-methods') ?? '';
+    for (const m of ['GET', 'PUT', 'DELETE', 'POST']) assert.ok(methods.includes(m), m);
+    assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /X-Workspace-Key/i);
+    assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /Content-Type/i);
+
+    const refusedPreflight = await fetch(`${srv.base}/api/shares`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://pirate.example.org', 'Access-Control-Request-Method': 'POST' },
+    });
+    assert.equal(refusedPreflight.status, 403);
+    assert.equal(refusedPreflight.headers.get('access-control-allow-origin'), null);
+
+    // Requête réelle depuis le site statique, erreurs comprises (lisibles par l'application).
+    const put = await fetch(`${srv.base}/api/workspaces/${WS}/projects/${project.id}`, {
+      method: 'PUT',
+      headers: { Origin: STATIC_SITE, 'Content-Type': 'application/json', 'x-workspace-key': KEY },
+      body: JSON.stringify({ project }),
+    });
+    assert.equal(put.status, 200);
+    assert.equal(put.headers.get('access-control-allow-origin'), STATIC_SITE);
+    const missing = await fetch(`${srv.base}/api/shares/inconnu123`, { headers: { Origin: STATIC_SITE } });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get('access-control-allow-origin'), STATIC_SITE);
+
+    // Les pages de l'application ne sont pas concernées.
+    const page = await fetch(`${srv.base}/`, { headers: { Origin: STATIC_SITE } });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('access-control-allow-origin'), null);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('CORS : liste lue dans CORS_ORIGINS, aucune origine extérieure par défaut', async () => {
+  const previous = process.env.CORS_ORIGINS;
+  try {
+    delete process.env.CORS_ORIGINS;
+    const closed = await startTestServer(true);
+    try {
+      const res = await fetch(`${closed.base}/api/health`, { headers: { Origin: STATIC_SITE } });
+      assert.equal(res.headers.get('access-control-allow-origin'), null);
+    } finally {
+      await closed.close();
+    }
+    process.env.CORS_ORIGINS = `${STATIC_SITE}/`;
+    const open = await startTestServer(true);
+    try {
+      const res = await fetch(`${open.base}/api/health`, { headers: { Origin: STATIC_SITE } });
+      assert.equal(res.headers.get('access-control-allow-origin'), STATIC_SITE);
+    } finally {
+      await open.close();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CORS_ORIGINS;
+    else process.env.CORS_ORIGINS = previous;
+  }
+});
+
+test('site statique : render.yaml reprend la CSP du serveur, avec l’API dans connect-src', async () => {
+  const blueprint = fs.readFileSync(new URL('../../render.yaml', import.meta.url), 'utf8');
+  const staticCsp = /name: Content-Security-Policy\s+value: "([^"]+)"/.exec(blueprint)?.[1];
+  const apiBase = /key: VITE_API_URL\s+value: (\S+)/.exec(blueprint)?.[1];
+  assert.ok(staticCsp && apiBase, 'CSP et VITE_API_URL déclarées pour le site statique');
+  const srv = await startTestServer(true);
+  try {
+    const serverCsp = (await fetch(`${srv.base}/api/health`)).headers.get('content-security-policy') ?? '';
+    assert.equal(staticCsp, serverCsp.replace("connect-src 'self'", `connect-src 'self' ${apiBase}`));
   } finally {
     await srv.close();
   }

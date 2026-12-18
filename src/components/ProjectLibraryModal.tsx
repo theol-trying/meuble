@@ -190,7 +190,9 @@ export function ProjectLibraryModal({
     );
   };
 
-  const syncLabel = !syncEnabled
+  const syncLabel = syncState.kind === 'connecting'
+    ? 'Connexion au serveur… (réveil, jusqu’à 1 min)'
+    : !syncEnabled
     ? 'Projets enregistrés dans ce navigateur uniquement'
     : syncState.kind === 'syncing'
       ? 'Synchronisation en cours…'
@@ -289,7 +291,7 @@ export function ProjectLibraryModal({
                   syncState.kind === 'error' ? 'text-red-600' : 'text-zinc-500 dark:text-zinc-400'
                 }`}
               >
-                {!syncEnabled && <CloudOff className="w-3 h-3 shrink-0" />}
+                {!syncEnabled && syncState.kind !== 'connecting' && <CloudOff className="w-3 h-3 shrink-0" />}
                 <span className="truncate">{syncLabel}</span>
                 {syncEnabled && (
                   <button
@@ -298,7 +300,7 @@ export function ProjectLibraryModal({
                     aria-label="Synchroniser maintenant"
                     className="p-0.5 rounded hover:text-zinc-900 dark:hover:text-white cursor-pointer"
                   >
-                    <RefreshCw className={`w-3 h-3 ${syncState.kind === 'syncing' ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3 h-3 ${syncState.kind === 'syncing' || syncState.kind === 'connecting' ? 'animate-spin' : ''}`} />
                   </button>
                 )}
               </p>
