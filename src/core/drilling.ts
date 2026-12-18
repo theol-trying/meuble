@@ -1,6 +1,7 @@
 import { getEffectiveModuleDims, hingesPerDoor } from './engine.ts';
 import type { FurnitureConfig } from './types.ts';
 import { escapeHtml } from './escape.ts';
+import { slidingTrackDepthMm } from './slidingDoors.ts';
 
 /** Positions des charnières : à 100 mm des bords, les autres réparties régulièrement. */
 function evenlySpacedHinges(doorHeightMm: number): number[] {
@@ -42,13 +43,15 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
 
   return config.modules.map((mod) => {
     const dims = getEffectiveModuleDims(mod, config);
+    const isSliding = mod.exterior.frontType === 'coulissantes';
     const carcassD =
-      mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche'
+      mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche' || isSliding
         ? dims.depthMm
         : Math.max(180, dims.depthMm - tFront - gap);
 
     const system32Holes: DrillingHole[] = [];
-    const frontRowX = 37;
+    // Coulissantes : la rangée avant des taquets recule derrière le double rail encastré.
+    const frontRowX = 37 + (isSliding ? slidingTrackDepthMm(tFront) : 0);
     const rearRowX = Math.max(frontRowX + 96, carcassD - 37);
     const startY = tHid + 64;
     const maxY = dims.heightMm - tVis - 64;

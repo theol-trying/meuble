@@ -241,6 +241,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     offers: makeOffers('LM', 'https://www.leroymerlin.fr/recherche?q=panneau+bois', 1.0, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 8.9,
+      slidingDoorKitEur: 42.9,
       softCloseUpgradeEur: 5.5,
       drawerSlidePairEur: 16.9,
       gasStrutPairEur: 14.5,
@@ -266,6 +267,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     offers: makeOffers('CA', 'https://www.castorama.fr/search?term=tablette+bois', 1.03, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 9.2,
+      slidingDoorKitEur: 44.9,
       softCloseUpgradeEur: 5.0,
       drawerSlidePairEur: 17.5,
       gasStrutPairEur: 15.0,
@@ -291,6 +293,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     offers: makeOffers('BD', 'https://www.bricodepot.fr/catalogue/menuiserie/panneau-bois-tablette/', 0.91, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 6.8,
+      slidingDoorKitEur: 34.9,
       softCloseUpgradeEur: 4.5,
       drawerSlidePairEur: 13.4,
       gasStrutPairEur: 12.5,
@@ -316,6 +319,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     offers: makeOffers('BM', 'https://www.tecnomat.fr/', 0.93, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 7.4,
+      slidingDoorKitEur: 36.9,
       softCloseUpgradeEur: 4.2,
       drawerSlidePairEur: 14.5,
       gasStrutPairEur: 13.0,
@@ -341,6 +345,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     offers: makeOffers('BH', 'https://www.bauhaus.info/', 0.94, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 7.9,
+      slidingDoorKitEur: 38.9,
       softCloseUpgradeEur: 4.5,
       drawerSlidePairEur: 15.2,
       gasStrutPairEur: 13.8,
@@ -368,6 +373,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     cutToSize: { wasteFactor: 1.15, perPieceEur: 1.35, minPieceAreaM2: 0.05 },
     hardware: {
       hingePairEur: 9.5,
+      slidingDoorKitEur: 46.0,
       softCloseUpgradeEur: 5.0,
       drawerSlidePairEur: 18.0,
       gasStrutPairEur: 15.5,
@@ -395,6 +401,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     cutToSize: { wasteFactor: 1.15, perPieceEur: 1.4, minPieceAreaM2: 0.05 },
     hardware: {
       hingePairEur: 10.9,
+      slidingDoorKitEur: 49.9,
       softCloseUpgradeEur: 5.5,
       drawerSlidePairEur: 19.5,
       gasStrutPairEur: 16.5,
@@ -422,6 +429,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     cutToSize: { wasteFactor: 1.15, perPieceEur: 1.25, minPieceAreaM2: 0.05 },
     hardware: {
       hingePairEur: 9.8,
+      slidingDoorKitEur: 45.0,
       softCloseUpgradeEur: 4.8,
       drawerSlidePairEur: 17.8,
       gasStrutPairEur: 15.0,
@@ -447,6 +455,7 @@ export const SUPPLIERS_CATALOG: Record<SupplierId, SupplierProfile> = {
     offers: makeOffers('DP', 'https://www.dispano.fr/panneaux-et-bois', 0.96, CATALOG_PRICE_BASIS_ISO),
     hardware: {
       hingePairEur: 10.5,
+      slidingDoorKitEur: 48.0,
       softCloseUpgradeEur: 4.0,
       drawerSlidePairEur: 19.9,
       gasStrutPairEur: 16.0,
@@ -473,6 +482,7 @@ export const HARDWARE_SUPPLIERS_CATALOG: Record<
     deliveryBaseEur: 9.9,
     tariff: {
       hingePairEur: 10.2,
+      slidingDoorKitEur: 52.0,
       softCloseUpgradeEur: 3.8,
       drawerSlidePairEur: 22.9,
       gasStrutPairEur: 18.5,
@@ -493,6 +503,7 @@ export const HARDWARE_SUPPLIERS_CATALOG: Record<
     deliveryBaseEur: 7.9,
     tariff: {
       hingePairEur: 7.8,
+      slidingDoorKitEur: 39.9,
       softCloseUpgradeEur: 3.5,
       drawerSlidePairEur: 15.9,
       gasStrutPairEur: 14.0,
@@ -513,6 +524,7 @@ export const HARDWARE_SUPPLIERS_CATALOG: Record<
     deliveryBaseEur: 6.9,
     tariff: {
       hingePairEur: 6.4,
+      slidingDoorKitEur: 29.9,
       softCloseUpgradeEur: 3.0,
       drawerSlidePairEur: 12.9,
       gasStrutPairEur: 11.9,
@@ -533,6 +545,7 @@ export const HARDWARE_SUPPLIERS_CATALOG: Record<
     deliveryBaseEur: 12.0,
     tariff: {
       hingePairEur: 9.6,
+      slidingDoorKitEur: 49.0,
       softCloseUpgradeEur: 3.6,
       drawerSlidePairEur: 21.5,
       gasStrutPairEur: 17.5,
@@ -553,6 +566,7 @@ export const HARDWARE_SUPPLIERS_CATALOG: Record<
     deliveryBaseEur: 14.0,
     tariff: {
       hingePairEur: 11.4,
+      slidingDoorKitEur: 56.0,
       softCloseUpgradeEur: 4.2,
       drawerSlidePairEur: 24.5,
       gasStrutPairEur: 19.9,

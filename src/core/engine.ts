@@ -1,5 +1,13 @@
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
+import {
+  DEFAULT_SLIDING_DOOR_KIT_EUR,
+  SLIDING_LEAF_CODE,
+  SLIDING_OVERLAP_MM,
+  slidingDoorChecks,
+  slidingLeafSizeMm,
+  slidingTrackDepthMm,
+} from './slidingDoors.ts';
 import type {
   BoardLayout,
   ConstraintViolation,
@@ -173,9 +181,12 @@ export function backPanelThicknessMm(config: FurnitureConfig): number {
   return config.backPanelType === 'hdf_3mm' ? 3 : config.backPanelType === 'structural_15mm' ? config.hiddenThicknessMm : 0;
 }
 
-/** Profondeur des joues : pleine profondeur pour coffre et niche, sinon retrait de la façade en applique. */
+/**
+ * Profondeur des joues : pleine profondeur pour coffre, niche et coulissantes (rails encastrés),
+ * sinon retrait de la façade en applique.
+ */
 export function moduleCarcassDepthMm(mod: ModuleConfig, config: FurnitureConfig, depthMm: number): number {
-  return mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche'
+  return mod.exterior.frontType === 'coffre' || mod.exterior.frontType === 'niche' || mod.exterior.frontType === 'coulissantes'
     ? depthMm
     : Math.max(180, depthMm - config.frontThicknessMm - config.gapMm);
 }
@@ -200,7 +211,12 @@ export function drawerSlideLengthMm(usableDepthMm: number): number {
 /** Profondeur utile pour un tiroir : joues moins fond arrière et 10 mm de jeu. */
 export function moduleDrawerDepthMm(mod: ModuleConfig, config: FurnitureConfig): number {
   const dims = getEffectiveModuleDims(mod, config);
-  return moduleCarcassDepthMm(mod, config, dims.depthMm) - backPanelThicknessMm(config) - 10;
+  return moduleCarcassDepthMm(mod, config, dims.depthMm) - moduleSlidingTrackMm(mod, config) - backPanelThicknessMm(config) - 10;
+}
+
+/** Profondeur prise à l'avant par le double rail des portes coulissantes (0 pour les autres façades). */
+export function moduleSlidingTrackMm(mod: ModuleConfig, config: FurnitureConfig): number {
+  return mod.exterior.frontType === 'coulissantes' ? slidingTrackDepthMm(config.frontThicknessMm) : 0;
 }
 
 export interface ModuleHardwareCount {
@@ -212,6 +228,10 @@ export interface ModuleHardwareCount {
   flapStayPairs: number;
   handles: number;
   pushLatches: number;
+  /** Kits double rail (un par module à portes coulissantes). */
+  slidingKits: number;
+  /** Poignées cuvettes encastrées des vantaux coulissants. */
+  flushPulls: number;
   wallRails: number;
   antiTipBrackets: number;
 }
@@ -230,6 +250,8 @@ export function countModuleHardware(mod: ModuleConfig, config: FurnitureConfig):
     flapStayPairs: 0,
     handles: 0,
     pushLatches: 0,
+    slidingKits: 0,
+    flushPulls: 0,
     wallRails: 0,
     antiTipBrackets: 0,
   };
@@ -256,6 +278,14 @@ export function countModuleHardware(mod: ModuleConfig, config: FurnitureConfig):
     const faces = ft === 'double_porte' ? 2 : ft === 'tiroirs_3' ? 3 : ft === 'tiroirs_2' ? 2 : 1;
     if (mod.exterior.handleStyle === 'push_open') c.pushLatches = faces;
     else c.handles = faces;
+  }
+  if (ft === 'coulissantes') {
+    // Deux vantaux sur double rail : pas de charnière ; poignées cuvettes, car les vantaux se croisent.
+    c.doors = 2;
+    c.slidingKits = 1;
+    c.flushPulls = 2;
+    c.handles = 0;
+    c.pushLatches = 0;
   }
   if (mod.level === 'upper_wall') c.wallRails = 1;
   else if (mod.level === 'column' || dims.heightMm >= 1400) c.antiTipBrackets = 2;
@@ -418,6 +448,21 @@ export function validateConstraints(config: FurnitureConfig): ConstraintViolatio
         severity: 'error',
         message: `${mod.name} : profondeur utile ${moduleDrawerDepthMm(mod, config)} mm, trop faible pour une coulisse de tiroir (250 mm minimum).`,
       });
+    }
+    if (mod.exterior.frontType === 'coulissantes') {
+      const slope = getModuleSlopeHeights(mod, config, dims.heightMm);
+      for (const v of slidingDoorChecks({
+        moduleName: mod.name,
+        moduleWidthMm: dims.widthMm,
+        innerWidthMm: Math.max(100, dims.widthMm - 2 * config.visibleThicknessMm),
+        carcassDepthMm: moduleCarcassDepthMm(mod, config, dims.depthMm),
+        backPanelMm: backPanelThicknessMm(config),
+        frontThicknessMm: config.frontThicknessMm,
+        wardrobeRod: Boolean(mod.interior.wardrobeRod),
+        sloped: slope.isSloped,
+      })) {
+        violations.push({ moduleId: mod.id, ...v });
+      }
     }
   }
 
@@ -620,6 +665,8 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     const innerW = Math.max(100, dims.widthMm - 2 * tVis);
     const innerH = Math.max(100, slope.minHeightMm - 2 * tVis);
     const frontD = moduleCarcassDepthMm(mod, config, dims.depthMm);
+    // Tablettes et séparateurs s'arrêtent derrière le double rail des portes coulissantes.
+    const interiorD = frontD - moduleSlidingTrackMm(mod, config);
     const plumbing = mod.interior.plumbingCutout && mod.interior.plumbingCutout !== 'none' ? mod.interior.plumbingCutout : null;
     const plumbingLabel = plumbing ? ` · Encoche plomberie 140×140 mm (${plumbing})` : '';
 
@@ -864,6 +911,26 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
       const boxH = Math.min(drawerH - 40, innerH / count - 30);
       pushDrawerBoxes(mod, `${prefix}-TC`, 'Caissons tiroirs', count, innerW, boxH, drawerSlideLengthMm(moduleDrawerDepthMm(mod, config)));
     }
+    if (mod.exterior.frontType === 'coulissantes') {
+      // Vantaux droits entre les joues, calés sur la hauteur intérieure la plus basse.
+      const leaf = slidingLeafSizeMm(innerW, innerH);
+      pieces.push({
+        code: `${prefix}-${SLIDING_LEAF_CODE}`,
+        moduleId: mod.id,
+        moduleName: mod.name,
+        partName: 'Vantaux coulissants',
+        zone: 'front',
+        materialId: config.frontMaterialId,
+        materialName: frontName,
+        qty: 2,
+        lengthMm: leaf.widthMm,
+        widthMm: leaf.heightMm,
+        thicknessMm: tFront,
+        edgeBandingMeters: perimeterM(leaf.widthMm, leaf.heightMm, 2),
+        edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
+        note: `Style ${mod.exterior.doorStyle} · double rail ${slidingTrackDepthMm(tFront)} mm · recouvrement ${SLIDING_OVERLAP_MM} mm · poignées cuvettes`,
+      });
+    }
 
     // 7. Interior vertical dividers
     if (mod.interior.verticalDividers > 0) {
@@ -877,7 +944,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialName: hidName,
         qty: mod.interior.verticalDividers,
         lengthMm: innerH,
-        widthMm: Math.max(120, frontD - 25),
+        widthMm: Math.max(120, interiorD - 25),
         thicknessMm: tHid,
         edgeBandingMeters: edgeMult * mod.interior.verticalDividers * (innerH / 1000),
         note: 'Renfort de portée & compartimentage',
@@ -898,7 +965,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialName: isOpen ? visName : hidName,
         qty: mod.interior.shelvesCount * (mod.interior.verticalDividers + 1),
         lengthMm: shelfSpan,
-        widthMm: Math.max(140, frontD - 30),
+        widthMm: Math.max(140, interiorD - 30),
         thicknessMm: isOpen ? tVis : tHid,
         edgeBandingMeters: edgeMult * mod.interior.shelvesCount * (mod.interior.verticalDividers + 1) * (shelfSpan / 1000),
         note: 'Sur taquets Ø5 mm',
@@ -1085,6 +1152,10 @@ export function calculateProjectCost(
     hardwareEur += hw.slidePairs * activeHwTariff.drawerSlidePairEur;
     hardwareEur += hw.handles * activeHwTariff.handleUnitEur;
     hardwareMassKg += hw.hinges * 0.12 + (hw.gasStrutPairs + hw.flapStayPairs) * 0.8 + hw.slidePairs * 1.1;
+    // Coulissantes : kit double rail (prix indicatif du fournisseur) + poignées cuvettes.
+    hardwareEur += hw.slidingKits * (activeHwTariff.slidingDoorKitEur ?? DEFAULT_SLIDING_DOOR_KIT_EUR);
+    hardwareEur += hw.flushPulls * activeHwTariff.handleUnitEur;
+    hardwareMassKg += hw.slidingKits * 3.2;
 
     if (mod.interior.ledStrip) {
       hardwareEur += activeHwTariff.ledKitEur;
@@ -1262,6 +1333,8 @@ export function computeHardwareBom(
   let ledKitsCount = 0;
   let wardrobeRodsCount = 0;
   let trouserRacksCount = 0;
+  let slidingDoorKitsCount = 0;
+  let flushPullsCount = 0;
   let wallCleatRailsCount = 0;
   let antiTipBracketsCount = 0;
   const slideLengths = new Set<number>();
@@ -1294,6 +1367,8 @@ export function computeHardwareBom(
     if (mod.interior.trouserRack) {
       trouserRacksCount += 1;
     }
+    slidingDoorKitsCount += hw.slidingKits;
+    flushPullsCount += hw.flushPulls;
   }
 
   const backNailsOrScrewsQty = config.backPanelType === 'none' ? 0 : config.modules.length * 16;
@@ -1313,6 +1388,9 @@ export function computeHardwareBom(
   ];
   if (hingeCount > 0) {
     tools.push('Fraise Forstner Ø 35 mm (pour boîtiers de charnières invisibles)');
+  }
+  if (slidingDoorKitsCount > 0) {
+    tools.push('Scie à métaux + lime (recoupe des rails alu) · Forstner Ø 35 mm ou défonceuse (poignées cuvettes)');
   }
   if (config.modules.some((m) => m.constraints.cableAccess)) {
     tools.push('Scie cloche Ø 60 mm (passe-câbles arrière)');
@@ -1365,6 +1443,12 @@ export function computeHardwareBom(
   if (trouserRacksCount > 0) {
     items.push({ id: 'trouser_rack', label: 'Porte-pantalons coulissant', spec: 'Sortie totale sur billes (7–9 barres)', qty: trouserRacksCount, unit: 'pcs' });
   }
+  if (slidingDoorKitsCount > 0) {
+    items.push({ id: 'sliding_kit', label: 'Kit portes coulissantes double rail', spec: 'Rails alu haut + bas à recouper, 4 roulettes, guides', qty: slidingDoorKitsCount, unit: 'kits' });
+  }
+  if (flushPullsCount > 0) {
+    items.push({ id: 'flush_pulls', label: 'Poignées cuvettes encastrées', spec: 'À encastrer dans les vantaux coulissants', qty: flushPullsCount, unit: 'pcs' });
+  }
   if (wallCleatRailsCount > 0) {
     items.push({ id: 'wall_cleat', label: 'Rails de suspension murale alu', spec: 'Charge 90 kg/rail + 4 chevilles Ø8', qty: wallCleatRailsCount, unit: 'kits' });
   }
@@ -1405,6 +1489,8 @@ export function computeHardwareBom(
     ledKitsCount,
     wardrobeRodsCount,
     trouserRacksCount,
+    slidingDoorKitsCount,
+    flushPullsCount,
     wallCleatRailsCount,
     antiTipBracketsCount,
     tools,

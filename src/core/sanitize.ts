@@ -42,6 +42,7 @@ const FRONT_TYPES: readonly FrontType[] = [
   'tiroirs_3',
   'niche',
   'abattant',
+  'coulissantes',
 ];
 const DOOR_STYLES: readonly DoorStyle[] = ['lisse', 'gorge', 'shaker', 'tasseaux', 'verriere'];
 const HANDLE_STYLES: readonly HandleStyle[] = ['push_open', 'bouton_laiton', 'barre_noir', 'cuir_cognac'];
