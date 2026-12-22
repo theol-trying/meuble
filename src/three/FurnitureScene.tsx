@@ -1810,6 +1810,29 @@ export function FurnitureScene({
       controls.update();
     }
 
+    /** Recule la caméra perspective (sans changer l'angle de vue) jusqu'à voir tout le meuble. */
+    function fitPerspective(direction: THREE.Vector3, target: THREE.Vector3) {
+      const box = new THREE.Box3().setFromObject(furnitureGroup);
+      const dir = direction.clone().normalize();
+      const corner = new THREE.Vector3();
+      let dist = 1.5;
+      for (; dist < 24; dist *= 1.04) {
+        perspCamera.position.copy(target).addScaledVector(dir, dist);
+        perspCamera.lookAt(target);
+        perspCamera.updateMatrixWorld();
+        let inside = true;
+        for (let i = 0; i < 8 && inside; i++) {
+          corner
+            .set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)
+            .project(perspCamera);
+          // Marge pour les cotes autour du meuble, plus large en bas (barre de commandes).
+          inside = corner.z < 1 && Math.abs(corner.x) < 0.8 && corner.y < 0.84 && corner.y > -0.66;
+        }
+        if (inside) break;
+      }
+      controls.maxDistance = Math.max(9, dist * 1.6);
+    }
+
     function applyCameraPreset(preset: CameraPreset) {
       const containerEl = mountRef.current;
       const w = containerEl ? containerEl.clientWidth : width;
@@ -1825,9 +1848,8 @@ export function FurnitureScene({
       if (preset === 'perspective') {
         activeCamera = perspCamera;
         perspCamera.aspect = asp;
-        const dist = Math.max(totalW * 1.18, totalH * 1.45);
-        perspCamera.position.set(totalW * 0.78, Math.max(1.45, totalH * 0.95), dist);
         perspCamera.updateProjectionMatrix();
+        fitPerspective(new THREE.Vector3(0.62, 0.34, 0.95), new THREE.Vector3(0.05, targetY, 0));
       } else {
         activeCamera = orthoCamera;
         orthoCamera.left = -frustumHalf * asp;
@@ -2111,6 +2133,16 @@ export function FurnitureScene({
           (Math.abs(totalW - lastFittedTotalW) > 0.02 || Math.abs(totalH - lastFittedTotalH) > 0.02)
         ) {
           fitOrthoToCurrentWidth();
+        } else if (
+          activeCamera === perspCamera &&
+          (Math.abs(totalW - lastFittedTotalW) > 0.02 || Math.abs(totalH - lastFittedTotalH) > 0.02)
+        ) {
+          lastFittedTotalW = totalW;
+          lastFittedTotalH = totalH;
+          const direction = perspCamera.position.clone().sub(controls.target);
+          controls.target.set(0.05, Math.max(0.24, totalH * 0.44), 0);
+          fitPerspective(direction, controls.target);
+          controls.update();
         }
         requestRender();
       },
@@ -2217,8 +2249,8 @@ export function FurnitureScene({
 
   return (
     <div
-      className={`relative w-full h-full ${
-        isFullscreen ? 'min-h-[calc(100vh-110px)]' : 'min-h-[460px] lg:min-h-[600px]'
+      className={`relative w-full flex-1 ${
+        isFullscreen ? 'min-h-[calc(100vh-110px)]' : 'min-h-[460px] lg:min-h-[600px] xl:min-h-[420px]'
       } bg-[#eae7df] dark:bg-zinc-900 rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 select-none`}
       data-testid="three-viewport"
       data-camera={cameraMode}
@@ -2228,7 +2260,8 @@ export function FurnitureScene({
       data-exploded={explodedRatio.toFixed(2)}
     >
       {/* Isolated WebGL mount container */}
-      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      {/* En position absolue : la hauteur du canvas ne doit jamais imposer celle de la mise en page. */}
+      <div ref={mountRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" />
 
       {webglLost && (
         <div className="absolute inset-0 flex items-center justify-center bg-zinc-100 text-zinc-700 text-sm font-medium">

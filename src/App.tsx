@@ -857,7 +857,7 @@ export default function App() {
         >
           {/* Left/Main 3D Stage */}
           <div
-            className={`${is3dFullscreen ? 'xl:col-span-12 min-h-[78vh]' : 'xl:col-span-7 min-h-[480px] xl:min-h-[680px]'} flex flex-col gap-4`}
+            className={`${is3dFullscreen ? 'xl:col-span-12 min-h-[78vh]' : 'xl:col-span-7 min-h-[480px] xl:min-h-[max(640px,calc(100vh-7rem))] xl:sticky xl:top-[5.5rem] xl:self-start'} flex flex-col gap-4`}
           >
             <div className="flex-1 flex flex-col">
               <ErrorBoundary scope="scene">

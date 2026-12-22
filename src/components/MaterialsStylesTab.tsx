@@ -234,7 +234,7 @@ export function MaterialsStylesTab({
                 <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">
                   Type d’ouverture
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                   {FRONT_TYPES.map((ft) => (
                     <button
                       key={ft.id}
