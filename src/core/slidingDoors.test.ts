@@ -40,7 +40,7 @@ test('coulissantes : deux vantaux recouvrants, hauteur moins le jeu des rails', 
   const leaves = pieces.find((p) => p.code === 'M2-VC');
   assert.ok(leaves, 'pièce M2-VC attendue');
   const innerW = 800 - 2 * cfg.visibleThicknessMm;
-  const innerH = cfg.defaultHeightMm - 2 * cfg.visibleThicknessMm;
+  const innerH = cfg.defaultHeightMm - cfg.visibleThicknessMm - cfg.hiddenThicknessMm;
   assert.equal(leaves.qty, 2);
   assert.equal(leaves.zone, 'front');
   // Vantaux plus hauts que larges : fil vertical, la hauteur est la longueur de débit.

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Fullscreen, Home, Layers, Maximize2, Minimize2, Play, RotateCcw, Smartphone, Square, Sun } from 'lucide-react';
-import { getEffectiveModuleDims, getModuleSlopeHeights, isDoorGrainVertical } from '../core/engine';
+import { getEffectiveModuleDims, getModuleSlopeHeights, isDoorGrainVertical, mountedDimensionsMm } from '../core/engine';
 import { SLIDING_OVERLAP_MM, SLIDING_RAIL_CLEARANCE_MM, slidingTrackDepthMm } from '../core/slidingDoors';
 import type { FloorStyle, FurnitureConfig, MaterialId, ModuleConfig, RoomContextConfig } from '../core/types';
 import { generateGlbBlob, generateUsdzBlob } from './exporters';
@@ -1123,7 +1123,7 @@ export function FurnitureScene({
           for (let dv = 0; dv < divs; dv++) {
             const frac = (dv + 1) / (divs + 1);
             const hAtDiv = leftH + (rightH - leftH) * frac;
-            const divH = Math.max(0.08, hAtDiv - tVis - tHid);
+            const divH = Math.max(0.08, hAtDiv - (isCoff ? tFront : tVis) - tHid);
             const divMesh = makePanelBox(tHid, divH, carcassD - railD - 0.02, cfg.hiddenMaterialId, hidMat, true);
             divMesh.position.set((frac - 0.5) * innerW, -h / 2 + tHid + divH / 2, carcassZOffset - railD / 2);
             modGroup.add(divMesh);
@@ -1250,9 +1250,10 @@ export function FurnitureScene({
           // Front elements
           const frontZ = d / 2 - tFront / 2;
           if (isCoff) {
-            const chestFrontH = Math.max(0.1, h - tFront - gap);
+            // Posée sur le fond, au jeu près sous le couvercle (mêmes cotes que la liste de découpe).
+            const chestFrontH = Math.max(0.1, h - tFront - tHid - gap);
             const chestFront = buildDoorFrontGroup(mod, innerW, chestFrontH, tFront, frontMat, false);
-            chestFront.position.set(0, -tFront / 2, d / 2 - tFront / 2);
+            chestFront.position.set(0, -h / 2 + tHid + chestFrontH / 2, d / 2 - tFront / 2);
             modGroup.add(chestFront);
             registerExplode(chestFront, new THREE.Vector3(0, 0, 0.22));
 
@@ -2248,7 +2249,7 @@ export function FurnitureScene({
     sceneApiRef.current?.applyLightingPreset(lightingMode);
   }, [lightingMode, darkMode]);
 
-  const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+  const totalW = mountedDimensionsMm(config).widthMm;
   const openIdsList = movableModules.filter((m) => openModules[m.id]).map((m) => m.id).join(',');
 
   return (
@@ -2268,7 +2269,7 @@ export function FurnitureScene({
       <div ref={mountRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" />
 
       {webglLost && (
-        <div className="absolute inset-0 flex items-center justify-center bg-zinc-100 text-zinc-700 text-sm font-medium">
+        <div className="absolute inset-0 flex items-center justify-center bg-zinc-100 text-zinc-700 text-sm font-medium dark:bg-zinc-800 dark:text-zinc-200">
           Contexte WebGL suspendu — restauration en cours.
         </div>
       )}
@@ -2329,14 +2330,14 @@ export function FurnitureScene({
 
             {/* Individual + Global Moving Front Controls */}
             {movableModules.length > 0 && (
-              <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg">
+              <div className="flex items-center gap-1 bg-zinc-100 p-0.5 rounded-lg dark:bg-zinc-800">
                 <button
                   type="button"
                   onClick={toggleAllModulesOpen}
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     anyModuleOpen && !demoCycle
                       ? 'bg-amber-600 text-white'
-                      : 'bg-white text-zinc-800 hover:bg-zinc-50'
+                      : 'bg-white text-zinc-800 hover:bg-zinc-50 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-700'
                   }`}
                 >
                   {anyModuleOpen ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
@@ -2356,7 +2357,7 @@ export function FurnitureScene({
                       className={`px-1.5 py-1 rounded-md text-[11px] font-mono font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         isOpen && !demoCycle
                           ? 'bg-amber-600 text-white'
-                          : 'text-zinc-700 hover:bg-white hover:text-zinc-950'
+                          : 'text-zinc-700 hover:bg-white hover:text-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-700 dark:hover:text-white'
                       }`}
                     >
                       M{idx + 1}
@@ -2371,8 +2372,8 @@ export function FurnitureScene({
                   title="Tester chaque élément mobile automatiquement l'un après l'autre"
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     demoCycle
-                      ? 'bg-zinc-900 text-white'
-                      : 'text-zinc-700 hover:bg-white hover:text-zinc-950'
+                      ? 'bg-zinc-900 text-white dark:bg-amber-600'
+                      : 'text-zinc-700 hover:bg-white hover:text-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-700 dark:hover:text-white'
                   }`}
                 >
                   {demoCycle ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -2382,8 +2383,8 @@ export function FurnitureScene({
             )}
 
             {/* Exploded view slider */}
-            <label className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-700 px-1 whitespace-nowrap">
-              <Layers className="w-3.5 h-3.5 text-zinc-500" />
+            <label className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-700 px-1 whitespace-nowrap dark:text-zinc-200">
+              <Layers className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
               <span>Éclaté</span>
               <input
                 type="range"
@@ -2404,8 +2405,8 @@ export function FurnitureScene({
               aria-pressed={showDimensions}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                 showDimensions
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                  ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-amber-600 dark:border-amber-600'
+                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700'
               }`}
             >
               <Maximize2 className="w-3 h-3" />
@@ -2421,7 +2422,7 @@ export function FurnitureScene({
                 )
               }
               title="Changer l'éclairage studio"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 transition-colors whitespace-nowrap cursor-pointer dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
               <Sun className="w-3 h-3" />
               <span>
@@ -2441,8 +2442,8 @@ export function FurnitureScene({
               data-testid="btn-toggle-room"
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                 roomContext.enabled
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                  ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-amber-600 dark:border-amber-600'
+                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700'
               }`}
             >
               <Home className="w-3 h-3" />
@@ -2456,8 +2457,8 @@ export function FurnitureScene({
               data-testid="btn-toggle-ar"
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                 arPanelOpen
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                  ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-amber-600 dark:border-amber-600'
+                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700'
               }`}
             >
               <Smartphone className="w-3 h-3" />
@@ -2468,7 +2469,7 @@ export function FurnitureScene({
               type="button"
               onClick={() => sceneApiRef.current?.resetView()}
               aria-label="Recentrer la caméra 3D"
-              className="p-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+              className="p-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -2479,7 +2480,7 @@ export function FurnitureScene({
                 onClick={onToggleFullscreen}
                 aria-label={isFullscreen ? 'Quitter le plein écran 3D' : 'Studio 3D plein écran'}
                 data-testid="btn-toggle-fullscreen"
-                className="p-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+                className="p-1 rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
               >
                 {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Fullscreen className="w-3.5 h-3.5" />}
               </button>

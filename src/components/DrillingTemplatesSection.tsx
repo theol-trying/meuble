@@ -25,7 +25,7 @@ const TEMPLATE_TABS: TemplateTab[] = [
   {
     id: 'system_32',
     label: 'Crémaillère Système 32',
-    spec: 'Perçages Ø5 mm au pas vertical de 32 mm · recul chant 37 mm',
+    spec: 'Perçages Ø5 mm au pas vertical de 32 mm · recul de 37 mm du chant avant, ou du double rail',
   },
 ];
 
@@ -35,7 +35,7 @@ const JOINERY_TABS: Record<AssemblyMethod, TemplateTab[]> = {
     {
       id: 'dowels_8',
       label: 'Tourillons Ø8×30 mm',
-      spec: 'Centrage mi-épaisseur sur chants · entraxes 32 / 96 / 128 mm',
+      spec: 'Centrés à mi-épaisseur · 20 mm dans le chant, 12 mm dans la face · à 32 mm des bords et au milieu',
     },
   ],
   excentriques: [
@@ -265,7 +265,7 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
                   <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg p-2">
                     <span className="text-zinc-500 block">Système 32 (Ø5)</span>
                     <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                      {activePlan.system32Holes.length} points (37 mm)
+                      {activePlan.system32Holes.length} points (recul {activePlan.shelfRowsMm.front} mm)
                     </span>
                   </div>
                   <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg p-2">

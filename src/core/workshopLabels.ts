@@ -240,12 +240,12 @@ export interface WorkshopLabelItem {
 function getStepForCode(code: string): { step: number; title: string } {
   const suffix = code.split('-')[1] ?? '';
   if (code.startsWith('BASE') || code.startsWith('ANGLE')) {
-    return { step: 3, title: 'Socle & Liaison angle' };
+    return { step: 4, title: 'Socle & Liaison angle' };
   }
-  if (suffix === 'S' || suffix === 'E' || suffix.startsWith('TI')) {
-    return { step: 4, title: 'Aménagements intérieurs' };
+  if (/^S\d*$/.test(suffix) || suffix === 'E' || suffix.startsWith('TI')) {
+    return { step: 3, title: 'Aménagements intérieurs' };
   }
-  if (suffix === 'P' || suffix === 'P2' || suffix === 'VC' || suffix === 'TF' || suffix.startsWith('TC') || suffix === 'C' || suffix === 'FA') {
+  if (suffix === 'P' || suffix.startsWith('P2') || suffix === 'VC' || suffix === 'TF' || suffix.startsWith('TC') || suffix === 'C' || suffix === 'FA') {
     return { step: 5, title: 'Façades & Réglages' };
   }
   if (suffix === 'D' || suffix === 'T') {

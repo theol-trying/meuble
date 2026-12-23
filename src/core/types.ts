@@ -1,3 +1,5 @@
+import type { CheekMachining } from './assembly.ts';
+
 export type MaterialId =
   | 'pin_brut'
   | 'chene_massif'
@@ -262,6 +264,8 @@ export interface CutPiece {
   heightAlongLength?: boolean;
   /** Chant ferré, meuble vu de face (cuvettes Ø35 percées sur la face intérieure). */
   hingeSide?: 'left' | 'right' | 'bottom';
+  /** Joues : perçages de la face intérieure (taquets, jonctions). */
+  cheek?: CheekMachining;
   note: string;
 }
 
@@ -390,6 +394,7 @@ export interface PlacedCutPiece {
   heightAlongLength?: boolean;
   /** Chant ferré, meuble vu de face (cuvettes Ø35 percées sur la face intérieure). */
   hingeSide?: 'left' | 'right' | 'bottom';
+  cheek?: CheekMachining;
   /** Façades débitées d'un seul tenant pour que le fil se suive (repère de la ligne de débit). */
   grainMatchGroup?: string;
 }

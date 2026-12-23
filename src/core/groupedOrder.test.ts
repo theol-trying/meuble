@@ -86,9 +86,16 @@ test('commande groupée : garantie groupé ≤ séparé sur des meubles de toute
 });
 
 test('commande groupée : les chutes servent à un autre meuble (deux dressings en mélaminé)', () => {
-  const order = buildGroupedOrder([asProject(dressing, 'p1'), asProject(dressing, 'p2')], SUPPLIERS_CATALOG.leroy_merlin, { kerfMm: 3 });
-  const melamine = order.materials.find((m) => m.materialId === 'melamine_blanc');
-  assert.ok(melamine && melamine.shared && melamine.groupedBoards < melamine.separateBoards);
+  // Largeur 2 400 mm : chaque dressing seul laisse une demi-planche de mélaminé perdue.
+  const config: FurnitureConfig = {
+    ...dressing.config,
+    totalWidthMm: 2400,
+    modules: distributeTotalWidthMm(dressing.config.modules, 2400),
+  };
+  const projects = [asProject(dressing, 'p1', { config }), asProject(dressing, 'p2', { config })];
+  const order = buildGroupedOrder(projects, SUPPLIERS_CATALOG.leroy_merlin, { kerfMm: 3 });
+  const melamine = order.materials.filter((m) => m.materialId === 'melamine_blanc');
+  assert.ok(melamine.length > 0 && melamine.every((m) => m.shared && m.groupedBoards < m.separateBoards));
   assert.ok(order.mixedBoardsCount > 0);
   assert.ok(order.boards.some((b) => b.projectPrefixes.join() === 'A,B'));
   assert.ok(order.grouped.woodEur < order.separate.woodEur);

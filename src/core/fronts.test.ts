@@ -109,7 +109,10 @@ test('usinages CNC : cuvettes d’une porte haute dans la pièce, contour trapè
   const cups = dxf.filter((l, i) => l === 'POCKET_HINGE_35MM' && dxf[i - 2] === 'CIRCLE').length;
   assert.equal(cups, hingesPerDoor(2094));
   const board = { ...boards[0], pieces: [placed({ cutShape: 'trapezoid', slopeLeftMm: 2000, slopeRightMm: 1500, heightAlongLength: true, hingeSide: 'left' })] };
-  assert.ok(generateNestingGcode([board], 3).includes(`G01 X1600.00 Y${(board.boardWidthMm - 50).toFixed(2)}`));
+  // Trajectoire décalée d'un demi-trait : les bords droits passent à 1,5 mm de la pièce.
+  const nc = generateNestingGcode([board], 3);
+  assert.ok(nc.includes(`X98.50 Y${(board.boardWidthMm - 48.5).toFixed(2)}`) && nc.includes(`X98.50 Y${(board.boardWidthMm - 551.5).toFixed(2)}`));
+  assert.ok(/M05\nM00\n\(Outil : meche D35[^\n]*\)\nM03/.test(nc) && nc.includes('Outil : fraise droite D3'));
 });
 
 test('calques DXF et colle : selon le mode d’assemblage', () => {

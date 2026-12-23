@@ -4,17 +4,15 @@ import { computeStructuralChecks, countModuleHardware, getEffectiveModuleDims, v
 import { STARTER_PROJECT_PRESETS } from './presets.ts';
 import { normalizeSavedProject } from './sanitize.ts';
 
-const NEW_PRESETS = ['preset-mural-suspendu', 'preset-bibliotheque-haute', 'preset-placard-coulissant'];
-
 function preset(id: string) {
   const p = STARTER_PROJECT_PRESETS.find((x) => x.id === id);
   assert.ok(p, `préréglage ${id} introuvable`);
   return p;
 }
 
-test('nouveaux préréglages : aucune erreur de validation ni flèche critique, relus sans perte', () => {
-  for (const id of NEW_PRESETS) {
-    const p = preset(id);
+test('préréglages : aucune erreur de validation ni flèche critique, relus sans perte', () => {
+  for (const p of STARTER_PROJECT_PRESETS) {
+    const { id } = p;
     const errors = validateConstraints(p.config).filter((v) => v.severity === 'error');
     assert.deepEqual(errors, [], id);
     assert.ok(!computeStructuralChecks(p.config).some((c) => c.status === 'critical'), id);

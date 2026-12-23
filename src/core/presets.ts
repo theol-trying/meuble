@@ -57,7 +57,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
       hiddenMaterialId: 'contreplaque_bouleau',
       visibleThicknessMm: 20,
       frontThicknessMm: 18,
-      hiddenThicknessMm: 15,
+      hiddenThicknessMm: 18,
       modules: [
         {
           id: 'bib-1',
@@ -125,7 +125,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
     category: 'dressing',
     name: 'Dressing Linéaire Sur-Mesure',
     description: '2600 × 2200 mm · Colonne penderie, bloc 3 tiroirs et lingerie fermée',
-    variantLabel: 'Mélaminé / Bouleau',
+    variantLabel: 'Mélaminé / Chêne',
     updatedAtIso: '2026-12-14T08:00:00.000Z',
     config: {
       ...createDefaultConfig(),
@@ -138,7 +138,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
       visibleMaterialId: 'melamine_blanc',
       frontMaterialId: 'chene_massif',
       hiddenMaterialId: 'melamine_blanc',
-      visibleThicknessMm: 18,
+      visibleThicknessMm: 22,
       frontThicknessMm: 20,
       hiddenThicknessMm: 18,
       modules: [
@@ -159,18 +159,19 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
             cableAccess: false,
           },
           exterior: { frontType: 'double_porte', doorStyle: 'tasseaux', handleStyle: 'barre_noir' },
-          interior: { shelvesCount: 2, verticalDividers: 0, innerDrawerTray: true, ledStrip: true, softClose: true },
+          interior: { shelvesCount: 2, verticalDividers: 1, innerDrawerTray: true, ledStrip: true, softClose: true },
         },
         {
           id: 'dr-2',
           name: 'Commode Centrale',
+          level: 'column',
           widthMm: 800,
-          heightMm: 2200,
+          heightMm: 900,
           depthMm: 580,
           constraints: {
             minWidthMm: 500,
             maxWidthMm: 1000,
-            minHeightMm: 1600,
+            minHeightMm: 700,
             maxHeightMm: 2400,
             minDepthMm: 500,
             maxDepthMm: 650,
@@ -178,7 +179,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
             cableAccess: false,
           },
           exterior: { frontType: 'tiroirs_3', doorStyle: 'gorge', handleStyle: 'push_open' },
-          interior: { shelvesCount: 1, verticalDividers: 0, innerDrawerTray: false, ledStrip: false, softClose: true },
+          interior: { shelvesCount: 0, verticalDividers: 0, innerDrawerTray: false, ledStrip: false, softClose: true },
         },
         {
           id: 'dr-3',
@@ -197,7 +198,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
             cableAccess: false,
           },
           exterior: { frontType: 'double_porte', doorStyle: 'lisse', handleStyle: 'barre_noir' },
-          interior: { shelvesCount: 4, verticalDividers: 0, innerDrawerTray: false, ledStrip: true, softClose: true },
+          interior: { shelvesCount: 4, verticalDividers: 1, innerDrawerTray: false, ledStrip: true, softClose: true },
         },
       ],
     },
@@ -214,7 +215,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
       ...createDefaultConfig(),
       projectName: 'Enfilade Noyer & Pieds Compas',
       totalWidthMm: 2000,
-      defaultHeightMm: 640,
+      defaultHeightMm: 600,
       defaultDepthMm: 440,
       baseStyle: 'pieds_bois',
       baseHeightMm: 160,
@@ -223,13 +224,13 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
       hiddenMaterialId: 'contreplaque_bouleau',
       visibleThicknessMm: 20,
       frontThicknessMm: 20,
-      hiddenThicknessMm: 15,
+      hiddenThicknessMm: 18,
       modules: [
         {
           id: 'buf-1',
           name: 'Bar Abattant',
           widthMm: 650,
-          heightMm: 640,
+          heightMm: 600,
           depthMm: 440,
           constraints: {
             minWidthMm: 450,
@@ -248,7 +249,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
           id: 'buf-2',
           name: 'Tiroirs Couverts',
           widthMm: 650,
-          heightMm: 640,
+          heightMm: 600,
           depthMm: 440,
           constraints: {
             minWidthMm: 450,
@@ -267,7 +268,7 @@ export const STARTER_PROJECT_PRESETS: SavedProject[] = [
           id: 'buf-3',
           name: 'Vaisselier Porte',
           widthMm: 700,
-          heightMm: 640,
+          heightMm: 600,
           depthMm: 440,
           constraints: {
             minWidthMm: 450,

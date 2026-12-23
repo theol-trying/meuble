@@ -2,7 +2,7 @@
 // Durées indicatives pour un amateur soigneux équipé d'une visseuse, découpe des panneaux non comprise
 // (faite en magasin ou en ligne). Le séchage (colle, finition) est compté à part : il n'occupe pas l'atelier.
 import { ASSEMBLY_METHOD_INFO, resolveAssemblyMethod } from './assembly.ts';
-import { countModuleHardware, countModuleJoinery, getModuleSlopeHeights, getEffectiveModuleDims } from './engine.ts';
+import { countBaseHardware, countModuleHardware, countModuleJoinery, getModuleSlopeHeights, getEffectiveModuleDims } from './engine.ts';
 import { escapeHtml } from './escape.ts';
 import { MATERIALS_CATALOG } from './materials.ts';
 import type { AssemblyMethod, CutPiece, FurnitureConfig } from './types.ts';
@@ -143,9 +143,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
     if (getModuleSlopeHeights(mod, config, dims.heightMm).isSloped) slopedModules += 1;
     if (dims.heightMm >= 1800 || mod.level === 'upper_wall') tallModules += 1;
   }
-  const legs =
-    config.baseStyle === 'suspendu' ? Math.max(4, modulesCount * 2) : Math.max(4, (modulesCount + 1) * 2);
-  const interModuleBolts = Math.max(0, modulesCount - 1) * 4;
+  const { legsOrPads: legs, interModuleBolts } = countBaseHardware(config);
   const plinthPieces = cutList.filter((p) => p.code.startsWith('BASE-PL')).reduce((acc, p) => acc + p.qty, 0);
   const fin = finish ?? defaultFinish(config, cutList);
 

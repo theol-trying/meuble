@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { Archive, Download, FileCode2, FileJson, Printer, QrCode, Wrench } from 'lucide-react';
-import { computeHardwareBom, getEffectiveModuleDims } from '../core/engine';
+import { computeHardwareBom, getMainLinearWidthMm, mountedDimensionsMm } from '../core/engine';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from '../core/materials';
 import { computeInteractiveNesting } from '../core/nesting';
 import {
@@ -70,8 +70,8 @@ export function CutlistAndNoticeSection({
   activeStepFilter = null,
 }: CutlistAndNoticeSectionProps) {
   const noticeRef = useRef<HTMLDivElement | null>(null);
-  const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
-  const totalH = config.defaultHeightMm + (config.baseStyle === 'suspendu' ? 0 : config.baseHeightMm);
+  const mounted = mountedDimensionsMm(config);
+  const totalW = mounted.widthMm;
   const bom = computeHardwareBom(config, cutList, cost);
 
   const woodSupplier = SUPPLIERS_CATALOG[config.selectedSupplier] ?? SUPPLIERS_CATALOG.leroy_merlin;
@@ -196,6 +196,27 @@ export function CutlistAndNoticeSection({
   const hasHinges = bom.hingeCount > 0;
   const hasLed = bom.ledKitsCount > 0;
   const slidingStep = slidingDoorNoticeStep(config, cutList, bom);
+  const hasFlapStays = bom.flapStaysPairs > 0;
+  const hasLid = cutList.some((p) => p.code.endsWith('-C'));
+  // Étape 05 : seulement si une façade se ferre ou coulisse sur des tiroirs ; les vantaux ont leur étape.
+  const hasFrontStep = hasHinges || hasDrawers || hasStruts || hasFlapStays;
+  const joinFr = (items: string[]) =>
+    items.length > 1 ? `${items.slice(0, -1).join(', ')} et ${items[items.length - 1]}` : (items[0] ?? '');
+  const frontWords = [
+    hasHinges ? 'charnières' : null,
+    hasDrawers ? 'coulisses' : null,
+    hasStruts ? 'vérins' : null,
+    hasFlapStays ? 'compas' : null,
+  ].filter((w): w is string => w !== null);
+  const frontPieces = [
+    cutList.some((p) => /-P(2.*)?$/.test(p.code)) ? 'portes M*-P / M*-P2' : null,
+    hasDrawers ? 'tiroirs M*-TF/TC' : null,
+    hasLid ? 'couvercle ou abattant M*-C' : null,
+  ].filter((w): w is string => w !== null);
+  // Modules posés au sol : seuls à recevoir un piétement (les muraux ont leur rail).
+  const groundCount = config.modules.filter((m) => m.level !== 'upper_wall').length;
+  const wallCount = config.modules.length - groundCount;
+  const groundW = getMainLinearWidthMm(config);
 
   const sideCodes = config.modules.map((_, i) => `M${i + 1}-J`).join(', ');
   const bottomCodes = config.modules.map((_, i) => `M${i + 1}-F`).join(', ');
@@ -209,6 +230,8 @@ export function CutlistAndNoticeSection({
 
   const assemblySteps: Array<{
     num: IkeaStepId;
+    /** Numéro affiché s'il diffère de l'illustration (vantaux coulissants sans autre façade). */
+    displayNum?: string;
     title: string;
     piecesUsed: string;
     hardwareUsed: string;
@@ -242,37 +265,79 @@ export function CutlistAndNoticeSection({
     {
       num: '04',
       title: 'Piétement, mise à niveau & liaison modules',
-      piecesUsed: config.baseStyle === 'plinthe' ? 'Plinthes BASE-PL + caissons assemblés' : `${config.modules.length} caissons alignés (${totalW} mm)`,
-      hardwareUsed: `${bom.legsOrPadsCount} ${config.baseStyle === 'suspendu' ? 'équerres murales' : 'pieds/patins'}${bom.interModuleBoltsQty > 0 ? ` · ${bom.interModuleBoltsQty} vis M6 inter-caissons` : ''}`,
-      body: `Fixez votre piétement (${baseLabel}, hauteur ${config.baseHeightMm} mm) sous les caissons ou préparez les platines murales. Alignez les ${config.modules.length} modules sur ${totalW} mm au niveau à bulle, maintenez-les avec des serre-joints puis solidarisez les joues adjacentes par vis douilles M6.`,
+      piecesUsed:
+        config.baseStyle === 'plinthe'
+          ? 'Plinthes BASE-PL + caissons assemblés'
+          : groundCount > 0
+            ? `${groundCount} caisson${groundCount > 1 ? 's' : ''} au sol (${groundW} mm)${wallCount > 0 ? ` + ${wallCount} mur${wallCount > 1 ? 'aux' : 'al'}` : ''}`
+            : `${wallCount} caisson${wallCount > 1 ? 's' : ''} mur${wallCount > 1 ? 'aux' : 'al'}`,
+      hardwareUsed:
+        [
+          bom.legsOrPadsCount > 0
+            ? `${bom.legsOrPadsCount} ${config.baseStyle === 'suspendu' ? 'équerres murales' : 'pieds/patins'}`
+            : null,
+          bom.interModuleBoltsQty > 0 ? `${bom.interModuleBoltsQty} vis M6 inter-caissons` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ') || 'Rails de suspension',
+      body: `${
+        config.baseStyle === 'suspendu' || groundCount === 0
+          ? 'Fixez les platines ou rails muraux dans un support porteur, bien de niveau.'
+          : `Fixez votre piétement (${baseLabel}, hauteur ${config.baseHeightMm} mm) sous les caissons posés au sol.${wallCount > 0 ? ' Les modules muraux se posent ensuite sur leur rail.' : ''}`
+      } ${
+        bom.interModuleBoltsQty > 0
+          ? `Alignez les modules${groundCount > 1 ? ` du sol sur ${groundW} mm` : ''} au niveau à bulle, maintenez-les avec des serre-joints puis solidarisez les joues adjacentes par vis douilles M6.`
+          : 'Contrôlez l’aplomb au niveau à bulle dans les deux sens.'
+      }`,
       tip: 'Serrez les vis inter-caissons à l’avant et à l’arrière pour éliminer tout jour entre modules.',
     },
-    {
-      num: '05',
-      title: 'Pose des façades, charnières, vérins & coulisses',
-      piecesUsed: 'Portes M*-P / M*-P2, tiroirs M*-TF/TC, abattant ou couvercle M*-C',
-      hardwareUsed: [
-        hasHinges ? `${bom.hingeCount} charnières Ø35` : null,
-        hasDrawers ? `${bom.drawerSlidePairs} paires coulisses` : null,
-        hasStruts ? `${bom.gasStrutPairs} paires vérins` : null,
-        bom.flapStaysPairs > 0 ? `${bom.flapStaysPairs} compas` : null,
-        bom.handlesCount > 0 ? `${bom.handlesCount} poignées` : null,
-        bom.pushLatchesCount > 0 ? `${bom.pushLatchesCount} push-open` : null,
-        slidingStep ? `${bom.slidingDoorKitsCount} kit(s) coulissant(s), voir 05b` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ') || 'Aucune façade mobile',
-      body: `Percez les cuvettes Ø35 mm (profondeur 12,5 mm) ou montez les coulisses télescopiques bien de niveau à 13 mm de jeu par côté. Réglez les trois vis de chaque charnière (hauteur, profondeur, latéral) ou la tension des vérins à gaz pour conserver un jeu régulier de ${config.gapMm} mm sur tout le pourtour.`,
-      tip: `Glissez des cales cartonnées de ${config.gapMm} mm sous chaque façade pendant le serrage final.`,
-    },
-    ...(slidingStep ? [{ num: '05b' as const, ...slidingStep }] : []),
+    ...(hasFrontStep
+      ? [
+          {
+            num: '05' as const,
+            title: `Pose des façades : ${joinFr(frontWords)}`,
+            piecesUsed: `Façades : ${joinFr(frontPieces)}`,
+            hardwareUsed: [
+              hasHinges ? `${bom.hingeCount} charnières Ø35` : null,
+              hasDrawers ? `${bom.drawerSlidePairs} paires coulisses` : null,
+              hasStruts ? `${bom.gasStrutPairs} paires vérins` : null,
+              hasFlapStays ? `${bom.flapStaysPairs} compas` : null,
+              bom.handlesCount > 0 ? `${bom.handlesCount} poignées` : null,
+              bom.pushLatchesCount > 0 ? `${bom.pushLatchesCount} push-open` : null,
+              slidingStep ? `${bom.slidingDoorKitsCount} kit(s) coulissant(s), voir 05b` : null,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            body: [
+              hasHinges ? 'Percez les cuvettes Ø35 mm (profondeur 12,5 mm) au dos des façades ferrées.' : null,
+              hasDrawers ? 'Montez les coulisses télescopiques bien de niveau, à 13 mm de jeu par côté.' : null,
+              hasHinges
+                ? `Réglez les trois vis de chaque charnière (hauteur, profondeur, latéral) pour conserver un jeu régulier de ${config.gapMm} mm sur tout le pourtour.`
+                : `Réglez les façades pour conserver un jeu régulier de ${config.gapMm} mm sur tout le pourtour.`,
+              hasStruts ? 'Ajustez la tension des vérins à gaz : le couvercle doit tenir ouvert sans claquer.' : null,
+              hasFlapStays ? 'Fixez les compas de chaque côté de l’abattant et vérifiez qu’il s’arrête à l’horizontale.' : null,
+            ]
+              .filter(Boolean)
+              .join(' '),
+            tip: `Glissez des cales cartonnées de ${config.gapMm} mm sous chaque façade pendant le serrage final.`,
+          },
+        ]
+      : []),
+    ...(slidingStep
+      ? [{ num: '05b' as const, ...(hasFrontStep ? {} : { displayNum: '05' }), ...slidingStep }]
+      : []),
     {
       num: '06',
       title: 'Finition protectrice & contrôle des charges',
       piecesUsed: 'Ensemble du meuble monté',
       hardwareUsed: `Huile / cire bois · contrôle charge max (${Math.max(...config.modules.map((m) => m.constraints.loadTargetKg))} kg/module)`,
       body: `Dépoussiérez minutieusement et appliquez deux couches fines d’huile dure ou cire mate sur les essences brutes (${visMat.category === 'bois_massif' ? visMat.name : 'essuyer le surplus après 15 min'}). Vérifiez le serrage de toute la quincaillerie avant mise en charge progressive.`,
-      tip: 'Resserrez les vis de charnières et vérins après 48 h d’utilisation initiale.',
+      tip:
+        hasHinges || hasStruts
+          ? `Resserrez les vis des ${joinFr([hasHinges ? 'charnières' : null, hasStruts ? 'vérins' : null].filter((w): w is string => w !== null))} après 48 h d’utilisation.`
+          : slidingStep
+            ? 'Contrôlez le réglage des roulettes après 48 h d’utilisation.'
+            : 'Contrôlez le serrage général après 48 h d’utilisation.',
     },
   ];
 
@@ -407,7 +472,7 @@ export function CutlistAndNoticeSection({
               Guide d’assemblage — {config.projectName}
             </h2>
             <div className="text-xs font-mono text-zinc-500 dark:text-zinc-400 mt-1 tabular-nums">
-              Dimensions montées : {totalW} × {config.defaultDepthMm} × {totalH} mm · Masse {cost.estimatedWeightKg} kg ·{' '}
+              Dimensions montées : {mounted.widthMm} × {mounted.depthMm} × {mounted.heightMm} mm · Masse {cost.estimatedWeightKg} kg ·{' '}
               2 personnes conseillées
             </div>
           </div>
@@ -502,7 +567,8 @@ export function CutlistAndNoticeSection({
         {/* 6 Detailed IKEA Illustrated Steps */}
         <div className="notice-cards grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {assemblySteps.map((step) => {
-            const isHighlighted = activeStepFilter === step.num;
+            const stepNumber = step.displayNum ?? step.num;
+            const isHighlighted = Boolean(activeStepFilter) && step.num.startsWith(String(activeStepFilter).padStart(2, '0'));
             return (
               <article
                 key={step.num}
@@ -516,7 +582,7 @@ export function CutlistAndNoticeSection({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-zinc-900 dark:bg-amber-600 text-white font-mono text-xs font-bold">
-                      {step.num}
+                      {stepNumber}
                     </span>
                     <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 truncate">{step.hardwareUsed}</span>
                   </div>

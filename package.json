@@ -14,6 +14,7 @@
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
+    "test:e2e": "playwright test",
     "check": "npm run lint && npm test && npm run build",
     "autosave": "node scripts/autosave.mjs"
   },
@@ -31,6 +32,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/pg": "^8.23.1",

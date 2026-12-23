@@ -57,12 +57,12 @@ export function RoomAndArBar({
       {roomContext.enabled && (
         <div
           data-testid="room-context-panel"
-          className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3"
+          className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-700"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Home className="w-4 h-4 text-zinc-700" />
-              <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+              <Home className="w-4 h-4 text-zinc-700 dark:text-zinc-200" />
+              <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wide dark:text-zinc-200">
                 Gabarit Intérieur de la Pièce (Mur, Plinthe, Fenêtre &amp; Prises)
               </h3>
             </div>
@@ -70,7 +70,7 @@ export function RoomAndArBar({
               type="button"
               disabled={readOnly}
               onClick={() => onChangeRoomContext((p) => ({ ...p, enabled: false }))}
-              className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer dark:text-zinc-400"
             >
               Masquer la pièce
             </button>
@@ -78,7 +78,7 @@ export function RoomAndArBar({
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
             <label className="block">
-              <span className="block text-[10px] text-zinc-500 mb-0.5">Largeur mur (mm)</span>
+              <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Largeur mur (mm)</span>
               <input
                 type="number"
                 disabled={readOnly}
@@ -87,11 +87,11 @@ export function RoomAndArBar({
                 onChange={(e) =>
                   onChangeRoomContext((p) => ({ ...p, wallWidthMm: clampMm(Number(e.target.value), 1600, 7000) }))
                 }
-                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md dark:bg-zinc-800 dark:border-zinc-700"
               />
             </label>
             <label className="block">
-              <span className="block text-[10px] text-zinc-500 mb-0.5">Hauteur plafond (mm)</span>
+              <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Hauteur plafond (mm)</span>
               <input
                 type="number"
                 disabled={readOnly}
@@ -100,11 +100,11 @@ export function RoomAndArBar({
                 onChange={(e) =>
                   onChangeRoomContext((p) => ({ ...p, wallHeightMm: clampMm(Number(e.target.value), 1800, 3800) }))
                 }
-                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md dark:bg-zinc-800 dark:border-zinc-700"
               />
             </label>
             <label className="block">
-              <span className="block text-[10px] text-zinc-500 mb-0.5">Décalage X meuble (mm)</span>
+              <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Décalage X meuble (mm)</span>
               <input
                 type="number"
                 disabled={readOnly}
@@ -116,11 +116,11 @@ export function RoomAndArBar({
                     furnitureOffsetXMm: Math.max(-2000, Math.min(2000, Math.round(Number(e.target.value) || 0))),
                   }))
                 }
-                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md dark:bg-zinc-800 dark:border-zinc-700"
               />
             </label>
             <label className="block">
-              <span className="block text-[10px] text-zinc-500 mb-0.5">Plinthe H / P (mm)</span>
+              <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Plinthe H / P (mm)</span>
               <div className="flex gap-1">
                 <input
                   type="number"
@@ -133,7 +133,7 @@ export function RoomAndArBar({
                       baseboardHeightMm: clampMm(Number(e.target.value), 0, 250),
                     }))
                   }
-                  className="w-1/2 px-1.5 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                  className="w-1/2 px-1.5 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md dark:bg-zinc-800 dark:border-zinc-700"
                 />
                 <input
                   type="number"
@@ -146,12 +146,12 @@ export function RoomAndArBar({
                       baseboardDepthMm: clampMm(Number(e.target.value), 0, 45),
                     }))
                   }
-                  className="w-1/2 px-1.5 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md"
+                  className="w-1/2 px-1.5 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md dark:bg-zinc-800 dark:border-zinc-700"
                 />
               </div>
             </label>
             <label className="block">
-              <span className="block text-[10px] text-zinc-500 mb-0.5">Allège fenêtre (mm)</span>
+              <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Allège fenêtre (mm)</span>
               <input
                 type="number"
                 disabled={readOnly || !roomContext.windowEnabled}
@@ -163,7 +163,7 @@ export function RoomAndArBar({
                     windowSillHeightMm: clampMm(Number(e.target.value), 300, 2100),
                   }))
                 }
-                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md disabled:opacity-50"
+                className="w-full px-2 py-1.5 font-mono bg-zinc-50 border border-zinc-300 rounded-md disabled:opacity-50 dark:bg-zinc-800 dark:border-zinc-700"
               />
             </label>
             <div className="flex items-end">
@@ -183,7 +183,7 @@ export function RoomAndArBar({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs pt-1 border-t border-zinc-100 dark:border-zinc-800">
             <label className="block">
-              <span className="block text-[10px] text-zinc-500 mb-0.5">Sol de la pièce</span>
+              <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Sol de la pièce</span>
               <select
                 disabled={readOnly}
                 value={roomContext.floorStyle ?? 'parquet_chene'}
@@ -383,13 +383,13 @@ export function RoomAndArBar({
 
           {/* Wall Outlets Editor */}
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-            <span className="text-[11px] font-semibold text-zinc-700">Prises murales :</span>
+            <span className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">Prises murales :</span>
             {roomContext.outlets.map((outlet) => (
               <div
                 key={outlet.id}
-                className="flex items-center gap-1.5 text-[11px] bg-zinc-50 border border-zinc-200 rounded-lg px-2 py-1"
+                className="flex items-center gap-1.5 text-[11px] bg-zinc-50 border border-zinc-200 rounded-lg px-2 py-1 dark:bg-zinc-800 dark:border-zinc-700"
               >
-                <span className="font-medium text-zinc-800">{outlet.label}</span>
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">{outlet.label}</span>
                 <span className="text-zinc-400">X</span>
                 <input
                   type="number"
@@ -405,7 +405,7 @@ export function RoomAndArBar({
                       ),
                     }))
                   }
-                  className="w-14 px-1 py-0.5 font-mono bg-white border border-zinc-300 rounded text-right"
+                  className="w-14 px-1 py-0.5 font-mono bg-white border border-zinc-300 rounded text-right dark:bg-zinc-900 dark:border-zinc-700"
                 />
                 <span className="text-zinc-400">Y</span>
                 <input
@@ -422,7 +422,7 @@ export function RoomAndArBar({
                       ),
                     }))
                   }
-                  className="w-14 px-1 py-0.5 font-mono bg-white border border-zinc-300 rounded text-right"
+                  className="w-14 px-1 py-0.5 font-mono bg-white border border-zinc-300 rounded text-right dark:bg-zinc-900 dark:border-zinc-700"
                 />
                 {!readOnly && (
                   <button
@@ -445,7 +445,7 @@ export function RoomAndArBar({
               <button
                 type="button"
                 onClick={addOutlet}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-zinc-200 rounded-lg hover:bg-zinc-100 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-zinc-200 rounded-lg hover:bg-zinc-100 cursor-pointer dark:border-zinc-700 dark:hover:bg-zinc-700"
               >
                 <Plus className="w-3 h-3" />
                 <span>Ajouter prise</span>
@@ -457,12 +457,12 @@ export function RoomAndArBar({
           <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold text-zinc-800 dark:text-zinc-200">
-                <Camera className="w-3.5 h-3.5 text-zinc-600" />
+                <Camera className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400" />
                 <span>Calage sur photo de la pièce du client</span>
               </div>
               <div className="flex items-center gap-2">
                 {!readOnly && (
-                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-[11px] font-medium hover:bg-zinc-100 cursor-pointer">
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-[11px] font-medium hover:bg-zinc-100 cursor-pointer dark:hover:bg-zinc-700">
                     <Camera className="w-3 h-3" />
                     <span>{roomContext.photoDataUrl ? 'Changer la photo' : 'Importer photo mur (.jpg/.png)'}</span>
                     <input
@@ -508,7 +508,7 @@ export function RoomAndArBar({
             {roomContext.photoDataUrl && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5">
                 <label className="block">
-                  <span className="block text-[10px] text-zinc-500 mb-0.5">Échelle largeur photo (mm)</span>
+                  <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Échelle largeur photo (mm)</span>
                   <input
                     type="number"
                     disabled={readOnly}
@@ -526,7 +526,7 @@ export function RoomAndArBar({
                   />
                 </label>
                 <label className="block">
-                  <span className="block text-[10px] text-zinc-500 mb-0.5">Décalage X photo (mm)</span>
+                  <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Décalage X photo (mm)</span>
                   <input
                     type="number"
                     disabled={readOnly}
@@ -542,7 +542,7 @@ export function RoomAndArBar({
                   />
                 </label>
                 <label className="block">
-                  <span className="block text-[10px] text-zinc-500 mb-0.5">Décalage Y photo (mm)</span>
+                  <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">Décalage Y photo (mm)</span>
                   <input
                     type="number"
                     disabled={readOnly}
@@ -558,7 +558,7 @@ export function RoomAndArBar({
                   />
                 </label>
                 <label className="block">
-                  <span className="block text-[10px] text-zinc-500 mb-0.5">
+                  <span className="block text-[10px] text-zinc-500 mb-0.5 dark:text-zinc-400">
                     Opacité ({Math.round((roomContext.photoOpacity ?? 0.94) * 100)}%)
                   </span>
                   <input
@@ -585,20 +585,20 @@ export function RoomAndArBar({
           {collisions.length > 0 ? (
             <div
               data-testid="room-collision-warnings"
-              className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-1 text-xs text-amber-950"
+              className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-1 text-xs text-amber-950 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-200"
             >
               <div className="flex items-center gap-1.5 font-semibold">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
                 <span>Contrôle d’encombrement pièce ({collisions.length}) :</span>
               </div>
               {collisions.map((c) => (
-                <div key={c.id} className={c.severity === 'error' ? 'text-red-800 font-medium' : ''}>
+                <div key={c.id} className={c.severity === 'error' ? 'text-red-800 dark:text-red-300 font-medium' : ''}>
                   • {c.message}
                 </div>
               ))}
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 text-xs text-emerald-800 bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2">
+            <div className="flex items-center gap-1.5 text-xs text-emerald-800 bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2 dark:bg-emerald-950/30 dark:border-emerald-900 dark:text-emerald-200">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Aucun conflit détecté entre ouvrants, fenêtre, prises et plinthe murale.</span>
             </div>
@@ -610,25 +610,25 @@ export function RoomAndArBar({
       {arModalOpen && (
         <div
           data-testid="ar-export-panel"
-          className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3"
+          className="bg-white border border-zinc-200 rounded-2xl p-4 space-y-3 dark:bg-zinc-900 dark:border-zinc-700"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-zinc-700" />
-              <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wide">
+              <Smartphone className="w-4 h-4 text-zinc-700 dark:text-zinc-200" />
+              <h3 className="text-xs font-bold text-zinc-900 uppercase tracking-wide dark:text-zinc-200">
                 Réalité Augmentée à l’échelle 1:1 (WebXR, Android .GLB &amp; iOS .USDZ)
               </h3>
             </div>
             <button
               type="button"
               onClick={onCloseArModal}
-              className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              className="text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer dark:text-zinc-400"
             >
               Fermer
             </button>
           </div>
 
-          <p className="text-xs text-zinc-600">
+          <p className="text-xs text-zinc-600 dark:text-zinc-400">
             Exportez le modèle 3D exact au millimètre (1 unité = 1 mètre) pour le poser à taille réelle dans votre salon via smartphone iPhone (AR Quick Look) ou Android (WebXR / Scene Viewer).
           </p>
 
@@ -638,7 +638,7 @@ export function RoomAndArBar({
               disabled={exportBusy}
               onClick={() => void onExportGlb()}
               data-testid="btn-export-glb"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-60 cursor-pointer dark:bg-amber-600"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Télécharger .GLB (Android / Web 3D)</span>
@@ -649,7 +649,7 @@ export function RoomAndArBar({
               disabled={exportBusy}
               onClick={() => void onExportUsdz()}
               data-testid="btn-export-usdz"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-50 disabled:opacity-60 cursor-pointer dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Générer .USDZ (iPhone / iPad AR)</span>
@@ -671,7 +671,7 @@ export function RoomAndArBar({
               type="button"
               onClick={() => void onLaunchWebXr()}
               data-testid="btn-launch-webxr"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100 cursor-pointer dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-700"
             >
               <Smartphone className="w-3.5 h-3.5" />
               <span>{webXrSupported ? 'Démarrer session WebXR 1:1' : 'Tester compatibilité WebXR'}</span>
@@ -679,7 +679,7 @@ export function RoomAndArBar({
           </div>
 
           {arStatusMessage && (
-            <div className="text-xs text-zinc-700 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2">
+            <div className="text-xs text-zinc-700 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-200">
               {arStatusMessage}
             </div>
           )}

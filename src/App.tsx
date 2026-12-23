@@ -25,7 +25,7 @@ import {
   computeStructuralChecks,
   createDefaultConfig,
   distributeTotalWidthMm,
-  getEffectiveModuleDims,
+  mountedDimensionsMm,
   validateConstraints,
 } from './core/engine';
 import { CATALOG_PRICE_BASIS_ISO, HARDWARE_SUPPLIERS_CATALOG } from './core/materials';
@@ -383,6 +383,7 @@ export default function App() {
         wastePercent: c.wastePercent,
         cutToSize: c.cutToSize,
         piecesCount: c.piecesCount,
+        totalCuts: c.totalCuts,
       };
     });
     return rows.sort((a, b) => a.totalProjectEur - b.totalProjectEur);
@@ -445,8 +446,7 @@ export default function App() {
     setArStatusMessage(null);
     try {
       const blob = await handlers.exportGlb();
-      const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
-      triggerBlobDownload(blob, `meuble-modul3d-${totalW}mm.glb`);
+      triggerBlobDownload(blob, `meuble-modul3d-${mountedDimensionsMm(config).widthMm}mm.glb`);
       setArStatusMessage(`Fichier .GLB généré (${Math.round(blob.size / 1024)} Ko) à l’échelle 1:1.`);
     } catch {
       setArStatusMessage('Erreur lors de la génération .GLB.');
@@ -467,8 +467,7 @@ export default function App() {
         if (prev) URL.revokeObjectURL(prev);
         return url;
       });
-      const totalW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
-      triggerBlobDownload(blob, `meuble-modul3d-${totalW}mm.usdz`);
+      triggerBlobDownload(blob, `meuble-modul3d-${mountedDimensionsMm(config).widthMm}mm.usdz`);
       setArStatusMessage(`Fichier .USDZ prêt pour iPhone/iPad Quick Look (${Math.round(blob.size / 1024)} Ko).`);
     } catch {
       setArStatusMessage('Erreur lors de la génération .USDZ.');
@@ -595,7 +594,8 @@ export default function App() {
     );
   };
 
-  const totalActualW = config.modules.reduce((acc, m) => acc + getEffectiveModuleDims(m, config).widthMm, 0);
+  const mounted = mountedDimensionsMm(config);
+  const totalActualW = mounted.widthMm;
 
   const handleDownloadCompleteZip = useCallback(async () => {
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
@@ -917,8 +917,7 @@ export default function App() {
                   Encombrement ({config.layoutShape === 'l_shape' ? 'En L' : config.layoutShape === 'u_shape' ? 'En U' : 'Linéaire'})
                 </div>
                 <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50 mt-0.5">
-                  {totalActualW} × {config.defaultDepthMm} ×{' '}
-                  {config.defaultHeightMm + (config.baseStyle === 'suspendu' ? 0 : config.baseHeightMm)} mm
+                  {mounted.widthMm} × {mounted.depthMm} × {mounted.heightMm} mm
                 </div>
               </div>
               <div>
@@ -933,7 +932,7 @@ export default function App() {
                 </div>
                 <div className="text-sm font-bold font-mono tabular-nums text-zinc-950 dark:text-zinc-50 mt-0.5">
                   {activeCost.cutToSize
-                    ? `${activeCost.piecesCount} pièces · +${activeCost.wastePercent}%`
+                    ? `${activeCost.totalCuts} pièces · +${activeCost.wastePercent}%`
                     : `${activeCost.boardsCount} panneau${activeCost.boardsCount > 1 ? 'x' : ''} · ${activeCost.wastePercent}%`}
                 </div>
               </div>

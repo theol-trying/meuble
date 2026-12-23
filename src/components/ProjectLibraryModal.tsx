@@ -17,7 +17,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { getEffectiveModuleDims } from '../core/engine';
+import { mountedDimensionsMm } from '../core/engine';
 import type { GrainLockByZone } from '../core/groupedOrder';
 import type {
   AtelierUserProfile,
@@ -235,7 +235,7 @@ export function ProjectLibraryModal({
   };
 
   const renderCard = (proj: SavedProject, isPreset: boolean) => {
-    const totalW = proj.config.modules.reduce((s, m) => s + getEffectiveModuleDims(m, proj.config).widthMm, 0);
+    const mounted = mountedDimensionsMm(proj.config);
     const isActive = proj.id === activeProjectId;
     const isGrouped = !isPreset && groupSelection.has(proj.id);
     return (
@@ -271,7 +271,7 @@ export function ProjectLibraryModal({
             </span>
           </div>
           <div className="text-[11px] font-mono text-zinc-600 dark:text-zinc-400 pt-1">
-            {totalW} × {proj.config.defaultDepthMm} × {proj.config.defaultHeightMm} mm · {proj.config.modules.length}{' '}
+            {mounted.widthMm} × {mounted.depthMm} × {mounted.heightMm} mm · {proj.config.modules.length}{' '}
             compartiment{proj.config.modules.length > 1 ? 's' : ''}
           </div>
         </div>

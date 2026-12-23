@@ -1,0 +1,205 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CAM_SPEC, DOWEL_SPEC, jointFastenerLayout } from './assembly.ts';
+import { computeModuleDrillingPlans, generate1To1DrillingSvg, generateAllDrillingTemplatePages } from './drilling.ts';
+import {
+  buildCutList,
+  countModuleHardware,
+  countBaseHardware,
+  createDefaultConfig,
+  mountedDimensionsMm,
+  validateConstraints,
+} from './engine.ts';
+import { computeInteractiveNesting, generateNestingDxf, offsetContour } from './nesting.ts';
+import type { AssemblyMethod, FurnitureConfig } from './types.ts';
+
+function sloped(frontType: FurnitureConfig['modules'][number]['exterior']['frontType'], leftMm = 2200, rightMm = 1200): FurnitureConfig {
+  const cfg = createDefaultConfig();
+  cfg.modules = [cfg.modules[1]];
+  cfg.defaultHeightMm = Math.max(leftMm, rightMm);
+  cfg.visibleMaterialId = 'contreplaque_bouleau';
+  cfg.frontMaterialId = 'contreplaque_bouleau';
+  Object.assign(cfg.modules[0], { slopeEnabled: true, slopeLeftHeightMm: leftMm, slopeRightHeightMm: rightMm });
+  cfg.modules[0].exterior = { ...cfg.modules[0].exterior, frontType };
+  return cfg;
+}
+const piece = (cfg: FurnitureConfig, code: string) => buildCutList(cfg).find((p) => p.code === code);
+
+test('coffre : joues arasées sous le couvercle, façade posée sur le fond, séparateur entre fond et couvercle', () => {
+  const cfg = createDefaultConfig();
+  const [J, C, F, FA, S, D] = ['M1-J', 'M1-C', 'M1-F', 'M1-FA', 'M1-S', 'M1-D'].map((c) => piece(cfg, c));
+  assert.ok(J && C && F && FA && S && D);
+  assert.equal(J.lengthMm + C.thicknessMm, 600);
+  assert.equal(F.widthMm, J.widthMm);
+  assert.equal(FA.widthMm + F.thicknessMm + cfg.gapMm, J.lengthMm);
+  assert.equal(S.lengthMm + F.thicknessMm, J.lengthMm);
+  assert.ok(D.widthMm <= J.lengthMm);
+  // Les embases ne sont pas sur la joue : aucun perçage hors des pièces.
+  const plan = computeModuleDrillingPlans(cfg)[0];
+  assert.equal(plan.hingePlatePart, 'TRAVERSE ARRIERE');
+  assert.ok(plan.hingePlateHoles.every((h) => h.yMm < 70 && h.xMm > 0 && h.xMm < F.lengthMm));
+});
+
+test('séparateur et vantaux : hauteur entre un fond et un plateau d’épaisseurs différentes', () => {
+  for (const [vis, hid] of [[18, 15], [15, 18], [18, 18]]) {
+    const cfg = createDefaultConfig();
+    cfg.visibleThicknessMm = vis;
+    cfg.hiddenThicknessMm = hid;
+    cfg.modules[1].interior.verticalDividers = 1;
+    assert.equal(piece(cfg, 'M2-S')?.lengthMm, 600 - vis - hid);
+  }
+  const cfg = sloped('niche');
+  cfg.modules[0].interior.verticalDividers = 2;
+  // Deux séparateurs sous le rampant : à leur aplomb (tiers), pas à la hauteur du côté bas.
+  const lengths = ['M1-S1', 'M1-S2'].map((c) => piece(cfg, c)?.lengthMm);
+  assert.deepEqual(lengths, [1867 - 33, 1533 - 33]);
+});
+
+test('sous un rampant : perçages dans chaque joue, charnières du côté ferré, tiroirs sous le côté bas', () => {
+  for (const method of ['tourillons', 'excentriques', 'vis_confirmat'] as AssemblyMethod[]) {
+    const cfg = sloped('porte_droite');
+    cfg.assemblyMethod = method;
+    const [plan] = computeModuleDrillingPlans(cfg);
+    assert.deepEqual(plan.cheekHeightsMm, { left: 2200, right: 1200 });
+    assert.ok(Math.max(...plan.system32Holes.map((h) => h.yMm)) < 1200 - 18);
+    const ys = [...plan.dowelHoles, ...plan.joineryHoles.filter((h) => h.label.startsWith('Joue'))].map((h) => h.yMm);
+    assert.ok(ys.includes(2191) && ys.includes(1191));
+    const cups = plan.hingeCups.filter((h) => h.diameterMm === 35);
+    assert.equal(cups.length, countModuleHardware(cfg.modules[0], cfg).hinges);
+    assert.ok(cups.every((h) => h.yMm < 1200) && plan.hingePlateHoles.every((h) => h.yMm < 1200));
+  }
+  const drawers = piece(sloped('tiroirs_2', 600, 450), 'M1-TF');
+  assert.ok(drawers && 2 * drawers.widthMm + 3 * 3 <= 450);
+});
+
+test('double porte sous un rampant : deux vantaux différents, autant de charnières au devis et au gabarit', () => {
+  const cfg = sloped('double_porte');
+  const [g, d] = ['M1-P2G', 'M1-P2D'].map((c) => piece(cfg, c));
+  assert.ok(g && d && !piece(cfg, 'M1-P2'));
+  assert.deepEqual([g.slopeLeftMm, g.slopeRightMm, d.slopeLeftMm, d.slopeRightMm], [2194, 1694, 1694, 1194]);
+  assert.deepEqual([g.hingeSide, d.hingeSide], ['left', 'right']);
+  const cups = computeModuleDrillingPlans(cfg)[0].hingeCups.filter((h) => h.diameterMm === 35).length;
+  assert.equal(cups, countModuleHardware(cfg.modules[0], cfg).hinges);
+});
+
+test('coffre sous un rampant : débité ouvert, sans ferrure de couvercle, et signalé', () => {
+  const cfg = sloped('coffre', 600, 450);
+  assert.ok(piece(cfg, 'M1-H') && !piece(cfg, 'M1-C'));
+  const hw = countModuleHardware(cfg.modules[0], cfg);
+  assert.deepEqual([hw.gasStrutPairs, hw.hinges, hw.handles, hw.pushLatches], [0, 0, 0, 0]);
+  assert.ok(validateConstraints(cfg).some((v) => v.message.includes('couvercle relevable')));
+});
+
+test('tiroirs impossibles à monter ou à sortir : signalés', () => {
+  const cfg = createDefaultConfig();
+  cfg.modules[0].exterior.frontType = 'tiroirs_2';
+  assert.ok(validateConstraints(cfg).some((v) => v.severity === 'error' && v.message.includes('traverseraient')));
+  cfg.modules[0].interior.verticalDividers = 0;
+  assert.ok(!validateConstraints(cfg).some((v) => v.message.includes('traverseraient')));
+
+  cfg.modules[1].exterior.frontType = 'coulissantes';
+  cfg.modules[1].interior.innerDrawerTray = true;
+  assert.ok(validateConstraints(cfg).some((v) => v.severity === 'error' && v.message.includes('tiroir intérieur')));
+  cfg.modules[1].interior.verticalDividers = 2;
+  assert.ok(!validateConstraints(cfg).some((v) => v.message.includes('tiroir intérieur')));
+});
+
+test('tourillon : perçages plus longs que la cheville, sans traverser une joue de 15 mm', () => {
+  assert.ok(DOWEL_SPEC.edgeDepthMm + DOWEL_SPEC.faceDepthMm > DOWEL_SPEC.lengthMm);
+  assert.ok(DOWEL_SPEC.faceDepthMm < 15);
+  const plan = computeModuleDrillingPlans(createDefaultConfig())[1];
+  assert.ok(plan.dowelHoles.every((h) => h.depthMm === DOWEL_SPEC.faceDepthMm));
+});
+
+/** Cercles d'un gabarit de rayon donné : [x depuis le chant avant, y de page]. */
+function circles(svg: string, r: number, ox = 25): Array<[number, number]> {
+  return [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"/g)]
+    .filter((m) => Number(m[3]) === r)
+    .map((m) => [Number(m[1]) - ox, Number(m[2])]);
+}
+
+test('livret 1:1 : jonctions et taquets à leur cote réelle, depuis le bas puis depuis le haut de la joue', () => {
+  const cfg = createDefaultConfig();
+  cfg.defaultHeightMm = 900;
+  const plan = computeModuleDrillingPlans(cfg)[2];
+  const [low, high] = generateAllDrillingTemplatePages(cfg).filter((p) => p.moduleId === plan.moduleId);
+  // Feuille A : bas de la joue à y = 270 ; feuille B : haut de la joue à y = 46.
+  assert.deepEqual(circles(low.svg, 4), [[32, 270 - 7.5]]);
+  assert.deepEqual(circles(high.svg, 4), [[32, 46 + 9]]);
+  const lowYs = circles(low.svg, 2.5).map(([x, y]) => [x, 270 - y]);
+  assert.deepEqual(lowYs, plan.shelfYsMm.filter((y) => y <= 221).map((y) => [37, y]));
+  const highYs = circles(high.svg, 2.5).map(([x, y]) => [x, 900 - (y - 46)]);
+  assert.deepEqual(highYs, plan.shelfYsMm.filter((y) => y >= 900 - 221).map((y) => [37, y]));
+  assert.ok(high.svg.includes('676 mm du bas'));
+});
+
+test('portes coulissantes : même recul des taquets au gabarit, au livret, au DXF et dans la table', () => {
+  const cfg = createDefaultConfig();
+  cfg.modules = [cfg.modules[1]];
+  cfg.modules[0].exterior.frontType = 'coulissantes';
+  cfg.defaultDepthMm = 600;
+  cfg.modules[0].constraints.maxDepthMm = 700;
+  const plan = computeModuleDrillingPlans(cfg)[0];
+  assert.equal(plan.shelfRowsMm.front, 37 + 56);
+  assert.ok(circles(generate1To1DrillingSvg(plan, 'system_32', 18), 2.5).every(([x]) => x === 93));
+  assert.ok(circles(generateAllDrillingTemplatePages(cfg)[0].svg, 2.5).every(([x]) => x === 93));
+  const cut = buildCutList(cfg);
+  assert.deepEqual(cut.find((p) => p.code === 'M1-J')?.cheek?.shelfXsMm, [93, 600 - 37]);
+  const board = computeInteractiveNesting(cfg, cut).find((b) => b.pieces.some((p) => p.code === 'M1-J'));
+  const cheek = board?.pieces.find((p) => p.code === 'M1-J');
+  assert.ok(board && cheek);
+  const dxf = generateNestingDxf([{ ...board, pieces: [cheek] }], cfg).split('\n');
+  const rows = dxf.flatMap((l, i) => (l === 'DRILL_SYS32_5MM' && dxf[i - 2] === 'CIRCLE' ? [[Number(dxf[i + 2]), Number(dxf[i + 4])]] : []));
+  assert.equal(rows.length, plan.system32Holes.length);
+  // Distance au chant avant, dans un sens ou dans l'autre selon la pose de la joue.
+  const depths = new Set(rows.map(([x, y]) => (cheek.rotated ? x - cheek.xMm : y - (board.boardWidthMm - cheek.yMm - cheek.widthMm))));
+  assert.deepEqual([...depths].sort((a, b) => a - b), cheek.rotated ? [37, 507] : [93, 563]);
+});
+
+test('tourillons d’alignement : le gabarit porte la position calculée, pas 32 / 96 / 128 mm', () => {
+  const cfg = createDefaultConfig();
+  cfg.assemblyMethod = 'excentriques';
+  cfg.defaultDepthMm = 600;
+  cfg.modules.forEach((m) => { m.constraints.maxDepthMm = 700; });
+  const plan = computeModuleDrillingPlans(cfg)[2];
+  assert.deepEqual(plan.jointLayout.dowelsMm, [300]);
+  const svg = generate1To1DrillingSvg(plan, 'dowels_8', 18);
+  assert.equal(circles(svg, 4).length, 1);
+  assert.ok(svg.includes('X = 300 mm') && !svg.includes('>96 mm<'));
+});
+
+test('DXF : perçages des jonctions identiques à ceux du plan, pour les trois modes', () => {
+  for (const [method, layer] of [['tourillons', 'DRILL_DOWEL_8MM'], ['excentriques', 'DRILL_CAM_BOLT_5MM'], ['vis_confirmat', 'DRILL_CONFIRMAT_7MM']] as const) {
+    const cfg = { ...createDefaultConfig(), assemblyMethod: method };
+    const dxf = generateNestingDxf(computeInteractiveNesting(cfg, buildCutList(cfg)), cfg).split('\n');
+    const n = dxf.filter((l, i) => l === layer && dxf[i - 2] === 'CIRCLE').length;
+    // Deux joues par module ; le coffre n'a pas de jonction haute.
+    const expected = computeModuleDrillingPlans(cfg).reduce((acc, p) => {
+      const l = p.jointLayout;
+      const row = method === 'tourillons' ? l.dowelsMm : method === 'excentriques' ? l.camsMm : l.screwsMm;
+      return acc + 2 * row.length * (p.hasTop ? 2 : 1);
+    }, 0);
+    assert.equal(n, expected, method);
+  }
+  assert.equal(jointFastenerLayout('excentriques', 440).camsMm.length, 2);
+  assert.equal(CAM_SPEC.boltHoleDepthMm, 11);
+});
+
+test('contour décalé : rectangle et trapèze agrandis du rayon, quel que soit le sens', () => {
+  const rect = [{ xMm: 0, yMm: 0 }, { xMm: 100, yMm: 0 }, { xMm: 100, yMm: 50 }, { xMm: 0, yMm: 50 }];
+  const grown = [{ xMm: -2, yMm: -2 }, { xMm: 102, yMm: -2 }, { xMm: 102, yMm: 52 }, { xMm: -2, yMm: 52 }];
+  assert.deepEqual(offsetContour(rect, 2), grown);
+  const back = offsetContour([...rect].reverse(), 2);
+  for (const pt of grown) assert.ok(back.some((b) => Math.hypot(b.xMm - pt.xMm, b.yMm - pt.yMm) < 1e-9));
+});
+
+test('modules muraux au-dessus : largeur au sol, hauteur totale, ni pied ni vis entre les deux rangées', () => {
+  const cfg = createDefaultConfig();
+  const wall = structuredClone(cfg.modules).map((m) => ({ ...m, id: `${m.id}-haut`, level: 'upper_wall' as const, elevationMm: 1500, heightMm: 400 }));
+  const ground = mountedDimensionsMm(cfg);
+  const bolts = countBaseHardware(cfg);
+  cfg.modules = [...cfg.modules, ...wall];
+  assert.equal(mountedDimensionsMm(cfg).widthMm, ground.widthMm);
+  assert.equal(mountedDimensionsMm(cfg).heightMm, 1900);
+  assert.deepEqual(countBaseHardware(cfg), { interModuleBolts: 2 * bolts.interModuleBolts, legsOrPads: bolts.legsOrPads });
+});

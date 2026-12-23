@@ -198,7 +198,7 @@ export function InteractiveNestingBoard({
   };
 
   const handleExportGcode = () => {
-    const nc = generateNestingGcode(usedBoards, config.sawKerfMm);
+    const nc = generateNestingGcode(usedBoards, config.sawKerfMm, config);
     const blob = new Blob([nc], { type: 'text/plain;charset=utf-8' });
     triggerBlobDownload(blob, `usinage-cnc-${config.totalWidthMm}mm.nc`);
   };

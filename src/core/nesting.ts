@@ -1,4 +1,12 @@
-import { CONFIRMAT_SPEC, CAM_SPEC, DOWEL_SPEC, jointFastenerLayout, resolveAssemblyMethod } from './assembly.ts';
+import {
+  CONFIRMAT_SPEC,
+  CAM_SPEC,
+  DOWEL_SPEC,
+  cheekMachining,
+  jointFastenerLayout,
+  resolveAssemblyMethod,
+  type CheekMachining,
+} from './assembly.ts';
 import { analyzeGuillotine, isUsableOffcut, packGuillotine, type PackBinSpec, type PackItem } from './guillotine.ts';
 import { HINGE_CUP_AXIS_MM, hingeOffsetsMm } from './hinges.ts';
 import { MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
@@ -78,6 +86,7 @@ interface ExpandablePiece {
   slopeRightMm?: number;
   heightAlongLength?: boolean;
   hingeSide?: CutPiece['hingeSide'];
+  cheek?: CheekMachining;
 }
 
 /** Pièces posées d'un seul tenant : une pièce seule, ou les façades d'un module à veinage continu. */
@@ -119,6 +128,7 @@ function toPlaced(
     slopeRightMm: piece.slopeRightMm,
     heightAlongLength: piece.heightAlongLength,
     hingeSide: piece.hingeSide,
+    cheek: piece.cheek,
   };
   if (grainMatchGroup) placed.grainMatchGroup = grainMatchGroup;
   return placed;
@@ -350,6 +360,7 @@ export function computeInteractiveNesting(
         slopeRightMm: row.slopeRightMm,
         heightAlongLength: row.heightAlongLength,
         hingeSide: row.hingeSide,
+        cheek: row.cheek,
       });
     }
   });
@@ -534,6 +545,69 @@ export function nestingDxfLayers(method: AssemblyMethod): DxfLayer[] {
   ];
 }
 
+/** Perçage d'une pièce posée, dans le repère du panneau (origine en haut à gauche). */
+interface BoardDrilling {
+  layer: string;
+  tool: string;
+  diameterMm: number;
+  depthMm: number;
+  at: BoardPoint;
+}
+
+/**
+ * Tous les perçages d'une pièce : taquets, jonctions selon le mode d'assemblage et cuvettes de charnières.
+ * Source unique du DXF et du G-code, aux mêmes cotes que les gabarits 1:1.
+ */
+function pieceDrillings(p: PlacedCutPiece, method: AssemblyMethod): BoardDrilling[] {
+  const out: BoardDrilling[] = [];
+  const suffix = p.code.split('-').pop() ?? '';
+  if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
+    const W = p.widthMm;
+    const cheek =
+      p.cheek ?? cheekMachining({ cheekMm: p.lengthMm, lowestCheekMm: p.lengthMm, depthMm: W, bottomMm: 18, topMm: 18 });
+    // Pied de la joue à gauche, chant avant en bas de la pièce.
+    const drill = (layer: string, tool: string, y: number, fromFront: number, diameterMm: number, depthMm: number) =>
+      out.push({ layer, tool, diameterMm, depthMm, at: toBoardPoint(p, y, W - fromFront) });
+    for (const y of cheek.shelfYsMm) {
+      for (const x of cheek.shelfXsMm) drill('DRILL_SYS32_5MM', 'foret D5 (taquets)', y, x, 5, 12);
+    }
+    const joint = jointFastenerLayout(method, W);
+    for (const y of cheek.jointYsMm) {
+      for (const x of joint.dowelsMm) drill('DRILL_DOWEL_8MM', 'foret D8 (tourillons)', y, x, DOWEL_SPEC.diameterMm, DOWEL_SPEC.faceDepthMm);
+      for (const x of joint.camsMm) drill('DRILL_CAM_BOLT_5MM', 'foret D5 (tiges)', y, x, CAM_SPEC.boltHoleDiameterMm, CAM_SPEC.boltHoleDepthMm);
+      for (const x of joint.screwsMm) drill('DRILL_CONFIRMAT_7MM', 'foret D7 (confirmat, traversant)', y, x, CONFIRMAT_SPEC.shankHoleDiameterMm, p.thicknessMm + 0.5);
+    }
+  }
+  for (const at of hingeCupCenters(p)) {
+    out.push({ layer: 'POCKET_HINGE_35MM', tool: 'meche D35 (cuvettes, face interieure dessus)', diameterMm: 35, depthMm: 12.5, at });
+  }
+  return out;
+}
+
+/** Contour décalé vers l'extérieur (pièce convexe) : trajectoire de l'axe d'une fraise de rayon `d`. */
+export function offsetContour(points: BoardPoint[], d: number): BoardPoint[] {
+  const n = points.length;
+  const area = points.reduce((acc, a, i) => {
+    const b = points[(i + 1) % n];
+    return acc + a.xMm * b.yMm - b.xMm * a.yMm;
+  }, 0);
+  const sign = area > 0 ? 1 : -1;
+  const edges = points.map((a, i) => {
+    const b = points[(i + 1) % n];
+    const len = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm) || 1;
+    const ux = (b.xMm - a.xMm) / len;
+    const uy = (b.yMm - a.yMm) / len;
+    return { x: a.xMm + uy * d * sign, y: a.yMm - ux * d * sign, ux, uy };
+  });
+  return edges.map((e, i) => {
+    const prev = edges[(i + n - 1) % n];
+    const det = prev.ux * e.uy - prev.uy * e.ux;
+    if (Math.abs(det) < 1e-9) return { xMm: e.x, yMm: e.y };
+    const t = ((e.x - prev.x) * e.uy - (e.y - prev.y) * e.ux) / det;
+    return { xMm: prev.x + prev.ux * t, yMm: prev.y + prev.uy * t };
+  });
+}
+
 /**
  * Nombre de traits de scie d'un panneau, lu sur son plan de coupe guillotine : coupes de séparation
  * entre pièces et coupes de mise à dimension (chute retirée). Une pièce déplacée à la main hors d'un
@@ -617,8 +691,6 @@ ${elements.join('\n')}
 export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConfig): string {
   const method = resolveAssemblyMethod(config ?? {});
   const layers = nestingDxfLayers(method);
-  const bottomInsetMm = (config?.hiddenThicknessMm ?? 18) / 2;
-  const topInsetMm = (config?.visibleThicknessMm ?? 18) / 2;
   const lines: string[] = [
     '0',
     'SECTION',
@@ -731,11 +803,6 @@ export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConf
       // Convert top-origin SVG y to bottom-origin CAD y
       const cadY = offsetY + (board.boardWidthMm - p.yMm - hMm);
       const toCad = (pt: BoardPoint) => ({ x: pt.xMm, y: offsetY + board.boardWidthMm - pt.yMm });
-      /** Perçage donné dans le repère de la pièce. */
-      const drill = (layer: string, x: number, y: number, radius: number) => {
-        const c = toCad(toBoardPoint(p, x, y));
-        addCircle(layer, c.x, c.y, radius);
-      };
       /** Rainure de 4 mm le long du chant arrière (en haut de la pièce), à 12 mm du bord. */
       const backGroove = (insetMm: number) => {
         const a = toCad(toBoardPoint(p, insetMm, 12));
@@ -751,30 +818,11 @@ export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConf
 
       // CNC machining layers by part code
       const suffix = p.code.split('-').pop() ?? '';
-      if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
-        const L = p.lengthMm;
-        const W = p.widthMm;
-        backGroove(10);
-        // System 32 shelf holes Ø5 mm along front & rear rows (chant avant en bas de la pièce)
-        const stepCount = Math.max(2, Math.floor((L - 128) / 32));
-        for (let s = 0; s < Math.min(18, stepCount); s++) {
-          const hx = 64 + s * 32;
-          drill('DRILL_SYS32_5MM', hx, W - 37, 2.5);
-          if (W > 140) drill('DRILL_SYS32_5MM', hx, 37, 2.5);
-        }
-        // Ferrures des jonctions basse (fond) et haute (plateau), aux mêmes cotes que les gabarits 1:1
-        const joint = jointFastenerLayout(method, W);
-        for (const hx of [bottomInsetMm, L - topInsetMm]) {
-          for (const d of joint.dowelsMm) drill('DRILL_DOWEL_8MM', hx, W - d, DOWEL_SPEC.diameterMm / 2);
-          for (const d of joint.camsMm) drill('DRILL_CAM_BOLT_5MM', hx, W - d, CAM_SPEC.boltHoleDiameterMm / 2);
-          for (const d of joint.screwsMm) drill('DRILL_CONFIRMAT_7MM', hx, W - d, CONFIRMAT_SPEC.shankHoleDiameterMm / 2);
-        }
-      } else if (suffix === 'H' || suffix === 'F') {
-        backGroove(5);
-      }
-      for (const cup of hingeCupCenters(p)) {
-        const c = toCad(cup);
-        addCircle('POCKET_HINGE_35MM', c.x, c.y, 17.5);
+      if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') backGroove(10);
+      else if (suffix === 'H' || suffix === 'F') backGroove(5);
+      for (const h of pieceDrillings(p, method)) {
+        const c = toCad(h.at);
+        addCircle(h.layer, c.x, c.y, h.diameterMm / 2);
       }
 
       const bevelTag = p.bevelAngleDeg ? ` [Biais ${p.bevelAngleDeg}deg]` : '';
@@ -788,50 +836,54 @@ export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConf
   return lines.join('\n');
 }
 
-export function generateNestingGcode(boards: BoardLayout[], kerfMm: number): string {
+/**
+ * G-code 3 axes. Un arrêt (M05 puis M00) précède chaque changement de panneau et d'outil. Le contour est
+ * décalé d'un demi-trait de scie : avec une fraise de ce diamètre, la pièce sort à sa cote.
+ */
+export function generateNestingGcode(boards: BoardLayout[], kerfMm: number, config?: Pick<MachiningConfig, 'assemblyMethod'>): string {
+  const method = resolveAssemblyMethod(config ?? {});
   const out: string[] = [
     '(Atelier Modul 3D - G-Code 3 axes GRBL/ISO)',
     '(Unites: Millimetres | Origine XY: coin inferieur gauche panneau | Z0: dessus panneau)',
+    `(Contours : fraise droite D${kerfMm} mm, trajectoire deja decalee de ${kerfMm / 2} mm : ne pas ajouter de compensation)`,
+    '(M00 : pause pour changer de panneau ou d outil, refaire le Z0 puis reprendre)',
     'G21',
     'G90',
     'G17',
     'G00 Z15.000',
   ];
+  const stop = (what: string) => out.push('G00 Z15.000', 'M05', 'M00', `(${what})`, 'M03 S16000');
 
   for (const board of boards) {
     out.push('');
     out.push(`(=== PANNEAU #${board.boardIndex}${board.fromStock ? ' CHUTE STOCK' : ''} : ${board.materialName} ${board.boardLengthMm}x${board.boardWidthMm}x${board.thicknessMm}mm | Trait ${kerfMm}mm ===)`);
-    out.push('M03 S16000');
+    const xy = (pt: BoardPoint) => `X${pt.xMm.toFixed(2)} Y${(board.boardWidthMm - pt.yMm).toFixed(2)}`;
 
-    // Pass 1: Drilling Ø5 mm System 32 & Ø35 mm hinge pockets
+    // 1. Perçages, regroupés par outil.
+    const byTool = new Map<string, Array<{ uid: string; hole: BoardDrilling }>>();
     for (const p of board.pieces) {
-      const suffix = p.code.split('-').pop() ?? '';
-      const cups = hingeCupCenters(p);
-
-      if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
-        out.push(`(Percage Sys32 sur ${p.uid})`);
-        const steps = Math.min(10, Math.max(2, Math.floor((p.lengthMm - 128) / 32)));
-        for (let s = 0; s < steps; s++) {
-          const hole = toBoardPoint(p, 64 + s * 32, p.widthMm - 37);
-          out.push(`G00 X${hole.xMm.toFixed(2)} Y${(board.boardWidthMm - hole.yMm).toFixed(2)}`);
-          out.push('G01 Z-12.000 F450');
-          out.push('G00 Z5.000');
-        }
-      } else if (cups.length > 0) {
-        out.push(`(Cuvettes charnieres D35 prof 12.5mm sur ${p.uid}, face interieure dessus)`);
-        for (const cup of cups) {
-          out.push(`G00 X${cup.xMm.toFixed(2)} Y${(board.boardWidthMm - cup.yMm).toFixed(2)}`);
-          out.push('G01 Z-12.500 F300');
-          out.push('G00 Z5.000');
-        }
+      for (const hole of pieceDrillings(p, method)) {
+        const list = byTool.get(hole.tool) ?? [];
+        list.push({ uid: p.uid, hole });
+        byTool.set(hole.tool, list);
+      }
+    }
+    for (const [tool, holes] of byTool) {
+      stop(`Outil : ${tool} - panneau ${board.boardIndex}`);
+      let uid = '';
+      for (const h of holes) {
+        if (h.uid !== uid) out.push(`(Percage sur ${h.uid})`);
+        uid = h.uid;
+        out.push(`G00 ${xy(h.hole.at)}`, `G01 Z-${h.hole.depthMm.toFixed(3)} F${h.hole.diameterMm > 20 ? 300 : 450}`, 'G00 Z5.000');
       }
     }
 
-    // Pass 2: Full-depth contour cutting
+    // 2. Contours, à pleine profondeur.
+    if (board.pieces.length > 0) stop(`Outil : fraise droite D${kerfMm} (contours) - panneau ${board.boardIndex}`);
     const cutDepth = -(board.thicknessMm + 0.5);
     for (const p of board.pieces) {
       const { wMm, hMm } = getPlacedDimensions(p);
-      const contour = cutContour(p).map((pt) => `X${pt.xMm.toFixed(2)} Y${(board.boardWidthMm - pt.yMm).toFixed(2)}`);
+      const contour = offsetContour(cutContour(p), kerfMm / 2).map(xy);
       out.push(`(Contour ${p.uid} ${wMm}x${hMm})`);
       out.push(`G00 ${contour[0]}`);
       out.push(`G01 Z${cutDepth.toFixed(2)} F600`);

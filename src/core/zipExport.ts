@@ -223,7 +223,7 @@ export function buildCompleteProjectZip(params: {
     { path: '02-Bon-Comptoir-GSB.html', content: formatForGsbCounterHtml(config, cutList, cost, supplierName) },
     { path: '03-Liste-Decoupe.csv', content: buildCutlistCsv(cutList, config, cost, nestingBoards) },
     { path: '04-Calepinage-CNC-Calques.dxf', content: generateNestingDxf(nestingBoards, config) },
-    { path: '05-Usinage-CNC-3Axes.nc', content: generateNestingGcode(nestingBoards, config.sawKerfMm) },
+    { path: '05-Usinage-CNC-3Axes.nc', content: generateNestingGcode(nestingBoards, config.sawKerfMm, config) },
     { path: '06-Etiquettes-Atelier-QR.html', content: generateWorkshopLabelsHtml(config, labels) },
     { path: '07-Calepinage-CNC.svg', content: generateNestingSvg(nestingBoards, config.sawKerfMm) },
     { path: '08-commande-gsb/ilicut-import.csv', content: formatForIlicut(cutList, config) },

@@ -134,7 +134,7 @@ test('computeHardwareBom returns exact tools, screws, dowels, hinges, struts, an
 
   assert.ok(bom.totalCutPieces >= 15);
   assert.ok(bom.woodScrews4x35Qty >= 40);
-  assert.ok(bom.dowels8x30Qty >= 36);
+  assert.equal(bom.dowels8x30Qty, 32); // coffre sans plateau : moitié moins de jonctions
   assert.equal(bom.gasStrutPairs, 1); // Mod 1 is coffre
   assert.equal(bom.hingeCount, 4); // 2 coffre lid + 2 mod-2 right door
   assert.equal(bom.ledKitsCount, 1); // Mod 3 ledStrip
@@ -183,7 +183,7 @@ test('drilling plans generate System 32, Euro Ø35 hinge cups, and 1:1 A4 physic
   assert.equal(plans.length, 3);
   assert.ok(plans[1].hingeCups.some((h) => h.diameterMm === 35 && h.xMm === 22.5));
   assert.ok(plans[1].system32Holes.some((h) => h.xMm === 37 && h.diameterMm === 5));
-  assert.ok(plans[0].dowelHoles.length >= 6);
+  assert.ok(plans[1].dowelHoles.length >= 6);
 
   const svg = generate1To1DrillingSvg(plans[1], 'hinge_35', cfg.frontThicknessMm);
   assert.ok(svg.includes('width="210mm" height="297mm" viewBox="0 0 210 297"'));

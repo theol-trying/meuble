@@ -40,10 +40,10 @@ export const ASSEMBLY_METHOD_INFO: Record<
 };
 
 /**
- * Tourillons bois cannelés Ø8 × 30 mm : perçage Ø8 à mi-épaisseur, 15 mm dans le chant et 12 mm
- * dans la face (cotes déjà utilisées par les gabarits de l'application).
+ * Tourillons bois cannelés Ø8 × 30 mm : perçage Ø8 à mi-épaisseur, 20 mm dans le chant et 12 mm
+ * dans la face, soit 2 mm de réserve de colle au fond (32 mm percés pour 30 mm de tourillon).
  */
-export const DOWEL_SPEC = { diameterMm: 8, lengthMm: 30, edgeDepthMm: 15, faceDepthMm: 12 } as const;
+export const DOWEL_SPEC = { diameterMm: 8, lengthMm: 30, edgeDepthMm: 20, faceDepthMm: 12 } as const;
 
 /**
  * Excentrique Ø15 type Minifix 15.
@@ -151,21 +151,67 @@ export interface JoineryCount {
   screws: number;
 }
 
-/** Profondeur des séparateurs (25 mm de retrait), comme dans la liste de découpe. */
-export function dividerJointLengthMm(carcassDepthMm: number): number {
-  return Math.max(120, carcassDepthMm - 25);
+/** Profondeur des séparateurs (25 mm de retrait, derrière un éventuel double rail), comme dans la liste de découpe. */
+export function dividerJointLengthMm(carcassDepthMm: number, trackMm = 0): number {
+  return Math.max(120, carcassDepthMm - trackMm - 25);
 }
 
-/** Ferrures d'un module : 4 jonctions de caisson à pleine profondeur + 2 par séparateur vertical. */
-export function moduleJoinery(method: AssemblyMethod, carcassDepthMm: number, verticalDividers: number): JoineryCount {
+export interface CarcassJoineryOptions {
+  /** Faux pour un coffre à couvercle : pas de plateau, donc pas de jonction haute. */
+  hasTop?: boolean;
+  /** Profondeur prise à l'avant par le double rail des portes coulissantes. */
+  trackMm?: number;
+}
+
+/** Ferrures d'un module : 4 jonctions de caisson à pleine profondeur + 2 par séparateur (moitié sans plateau). */
+export function moduleJoinery(
+  method: AssemblyMethod,
+  carcassDepthMm: number,
+  verticalDividers: number,
+  { hasTop = true, trackMm = 0 }: CarcassJoineryOptions = {},
+): JoineryCount {
   const carcass = jointFastenerLayout(method, carcassDepthMm, 'carcass');
-  const divider = jointFastenerLayout(method, dividerJointLengthMm(carcassDepthMm), 'divider');
-  const dividerJoints = 2 * Math.max(0, verticalDividers);
+  const divider = jointFastenerLayout(method, dividerJointLengthMm(carcassDepthMm, trackMm), 'divider');
+  const levels = hasTop ? 2 : 1;
+  const carcassJoints = 2 * levels;
+  const dividerJoints = levels * Math.max(0, verticalDividers);
   return {
-    joints: 4 + dividerJoints,
-    dowels: 4 * carcass.dowelsMm.length + dividerJoints * divider.dowelsMm.length,
-    cams: 4 * carcass.camsMm.length + dividerJoints * divider.camsMm.length,
-    screws: 4 * carcass.screwsMm.length + dividerJoints * divider.screwsMm.length,
+    joints: carcassJoints + dividerJoints,
+    dowels: carcassJoints * carcass.dowelsMm.length + dividerJoints * divider.dowelsMm.length,
+    cams: carcassJoints * carcass.camsMm.length + dividerJoints * divider.camsMm.length,
+    screws: carcassJoints * carcass.screwsMm.length + dividerJoints * divider.screwsMm.length,
+  };
+}
+
+/** Perçages de la face intérieure d'une joue : même source pour les gabarits 1:1, le DXF et le G-code. */
+export interface CheekMachining {
+  /** Rangées de taquets Ø5 (avant, arrière), depuis le chant avant. */
+  shelfXsMm: number[];
+  /** Hauteurs des taquets depuis le bas de la joue, au pas de 32 mm. */
+  shelfYsMm: number[];
+  /** Axe des jonctions depuis le bas de la joue : fond, puis plateau s'il y en a un. */
+  jointYsMm: number[];
+}
+
+export function cheekMachining(input: {
+  cheekMm: number;
+  /** Joue la plus courte du caisson (sous-pente) : une tablette a besoin de taquets des deux côtés. */
+  lowestCheekMm: number;
+  depthMm: number;
+  bottomMm: number;
+  /** Épaisseur du plateau, 0 sans plateau (coffre). */
+  topMm: number;
+  trackMm?: number;
+}): CheekMachining {
+  const { cheekMm, lowestCheekMm, depthMm, bottomMm, topMm, trackMm = 0 } = input;
+  // Coulissantes : la rangée avant recule derrière le double rail encastré.
+  const front = 37 + trackMm;
+  const shelfYsMm: number[] = [];
+  for (let y = bottomMm + 64; y <= lowestCheekMm - topMm - 64; y += 32) shelfYsMm.push(y);
+  return {
+    shelfXsMm: [front, Math.max(front + 96, depthMm - 37)],
+    shelfYsMm,
+    jointYsMm: topMm > 0 ? [bottomMm / 2, cheekMm - topMm / 2] : [bottomMm / 2],
   };
 }
 

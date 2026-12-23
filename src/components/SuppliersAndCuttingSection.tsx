@@ -29,6 +29,8 @@ export interface SupplierComparisonRow {
   /** Découpe à la cote en ligne (facturée au m²) plutôt qu'achat de panneaux entiers. */
   cutToSize: boolean;
   piecesCount: number;
+  /** Découpe à la cote : pièces facturées (hors pièces prises sur les chutes en stock). */
+  totalCuts: number;
 }
 
 export interface HardwareComparisonRow {
@@ -329,7 +331,7 @@ export function SuppliersAndCuttingSection({
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200/80 dark:border-zinc-800">
                 <span className="text-[11px] font-mono text-zinc-600 dark:text-zinc-400 tabular-nums">
                   {row.cutToSize
-                    ? `${row.piecesCount} pièces à la cote · +${row.wastePercent} % chute`
+                    ? `${row.totalCuts} pièces à la cote${row.piecesCount > row.totalCuts ? ` + ${row.piecesCount - row.totalCuts} sur vos chutes` : ''} · +${row.wastePercent} % chute`
                     : `${row.boardsCount} pan. · ${row.wastePercent}% chute`}
                 </span>
                 <button
@@ -496,7 +498,7 @@ export function SuppliersAndCuttingSection({
         </div>
         <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl p-3">
           <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            {cost.cutToSize ? `Façonnage (${cost.piecesCount} pièces)` : `Découpes (${cost.totalCuts})`}
+            {cost.cutToSize ? `Façonnage (${cost.totalCuts} pièces)` : `Découpes (${cost.totalCuts})`}
           </div>
           <div className="text-lg font-bold font-mono tabular-nums text-zinc-900 dark:text-zinc-100 mt-0.5">
             {cost.cutServiceEur.toFixed(2)} €
@@ -521,7 +523,7 @@ export function SuppliersAndCuttingSection({
           </div>
         </div>
         <div className="bg-zinc-900 dark:bg-amber-600 text-white rounded-xl p-3">
-          <div className="text-[11px] text-zinc-300 dark:text-amber-100">Total TTC estimé</div>
+          <div className="text-[11px] text-zinc-300 dark:text-white">Total TTC estimé</div>
           <div className="text-lg font-bold font-mono tabular-nums mt-0.5">
             {cost.totalProjectEur.toFixed(2)} €
           </div>

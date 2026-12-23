@@ -30,8 +30,9 @@ function bomAndCost(cfg: FurnitureConfig) {
 test('assemblage absent : tourillons, quantités et prix inchangés', () => {
   const legacy = bomAndCost(withMethod(undefined));
   const explicit = bomAndCost(withMethod('tourillons'));
-  // 12 tourillons par module (3 par jonction) + 4 par séparateur (module 1 : 1 séparateur).
-  assert.equal(legacy.bom.dowels8x30Qty, 3 * 12 + 4);
+  // 3 tourillons par jonction : 4 jonctions par module, 2 pour le coffre (module 1, sans plateau),
+  // dont le séparateur ne tient que sur le fond (2 tourillons).
+  assert.equal(legacy.bom.dowels8x30Qty, 2 * 12 + 6 + 2);
   assert.equal(legacy.bom.camLocksQty, 0);
   assert.equal(legacy.bom.confirmatScrewsQty, 0);
   assert.equal(legacy.cost.hardwareEur, explicit.cost.hardwareEur);
@@ -44,24 +45,24 @@ test('assemblage absent : tourillons, quantités et prix inchangés', () => {
 test('excentriques : 2 par jonction, tourillon d’alignement, Forstner Ø15 et supplément au devis', () => {
   const base = bomAndCost(withMethod('tourillons'));
   const cam = bomAndCost(withMethod('excentriques'));
-  // 3 modules × 4 jonctions × 2 + 1 séparateur × 2 jonctions × 2.
-  assert.equal(cam.bom.camLocksQty, 28);
-  assert.equal(cam.bom.dowels8x30Qty, 3 * 4 * 1 + 2 * 1);
-  assert.equal(cam.bom.items.find((i) => i.id === 'cams')?.qty, 28);
+  // (2 modules × 4 jonctions + coffre × 2 + son séparateur × 1) × 2 excentriques et 1 tourillon.
+  assert.equal(cam.bom.camLocksQty, 22);
+  assert.equal(cam.bom.dowels8x30Qty, 11);
+  assert.equal(cam.bom.items.find((i) => i.id === 'cams')?.qty, 22);
   assert.ok(cam.bom.tools.some((t) => t.includes('Forstner Ø 15 mm')));
   const tariff = SUPPLIERS_CATALOG.leroy_merlin.hardware;
   assert.ok(tariff.camLockSetEur !== undefined);
-  assert.ok(Math.abs(cam.cost.hardwareEur - base.cost.hardwareEur - 28 * tariff.camLockSetEur) < 0.011);
+  assert.ok(Math.abs(cam.cost.hardwareEur - base.cost.hardwareEur - 22 * tariff.camLockSetEur) < 0.011);
 });
 
 test('confirmat : vis 7×50 + cache-vis, plus de tourillons, prix selon le fournisseur de quincaillerie', () => {
   const cfg = withMethod('vis_confirmat');
   const { bom } = bomAndCost(cfg);
   // Jonctions de 440 / 419 / 440 mm → 3 vis chacune ; séparateur de 415 mm → 3 vis par jonction.
-  assert.equal(bom.confirmatScrewsQty, 3 * 4 * 3 + 2 * 3);
+  assert.equal(bom.confirmatScrewsQty, (2 * 4 + 2 + 1) * 3);
   assert.equal(bom.dowels8x30Qty, 0);
   assert.equal(bom.items.find((i) => i.id === 'dowels'), undefined);
-  assert.equal(bom.items.find((i) => i.id === 'confirmat_caps')?.qty, 42);
+  assert.equal(bom.items.find((i) => i.id === 'confirmat_caps')?.qty, 33);
   assert.ok(bom.tools.some((t) => t.includes('Foret étagé confirmat')));
 
   const cut = buildCutList(cfg);
@@ -70,7 +71,7 @@ test('confirmat : vis 7×50 + cache-vis, plus de tourillons, prix selon le fourn
   const costMano = calculateProjectCost(cfg, cut, SUPPLIERS_CATALOG.leroy_merlin, mano);
   const costHafele = calculateProjectCost(cfg, cut, SUPPLIERS_CATALOG.leroy_merlin, hafele);
   const baseMano = calculateProjectCost(withMethod('tourillons'), cut, SUPPLIERS_CATALOG.leroy_merlin, mano);
-  assert.ok(Math.abs(costMano.hardwareEur - baseMano.hardwareEur - 42 * (mano.confirmatScrewEur ?? 0)) < 0.011);
+  assert.ok(Math.abs(costMano.hardwareEur - baseMano.hardwareEur - 33 * (mano.confirmatScrewEur ?? 0)) < 0.011);
   assert.ok(costMano.hardwareEur < costHafele.hardwareEur);
 });
 
@@ -130,14 +131,16 @@ test('gabarits de perçage : tourillons inchangés, excentriques et confirmat av
   const plans = computeModuleDrillingPlans(withMethod(undefined));
   assert.equal(plans[0].assemblyMethod, 'tourillons');
   assert.deepEqual(
-    plans[0].dowelHoles.map((h) => h.xMm),
+    plans[2].dowelHoles.map((h) => h.xMm),
     [32, 32, 220, 220, 408, 408],
   );
+  // Coffre : pas de plateau, donc une seule rangée, au droit du fond.
+  assert.deepEqual(plans[0].dowelHoles.map((h) => [h.xMm, h.yMm]), [[32, 7.5], [220, 7.5], [408, 7.5]]);
   assert.equal(plans[0].joineryHoles.length, 0);
 
   const camCfg = withMethod('excentriques');
   const camPlans = computeModuleDrillingPlans(camCfg);
-  const housings = camPlans[0].joineryHoles.filter((h) => h.diameterMm === 15);
+  const housings = camPlans[2].joineryHoles.filter((h) => h.diameterMm === 15);
   assert.equal(housings.length, 4); // 2 excentriques × (plateau + fond)
   assert.ok(housings.every((h) => h.yMm === 24));
   assert.ok(housings.some((h) => h.depthMm === 13.5) && housings.some((h) => h.depthMm === 12));
