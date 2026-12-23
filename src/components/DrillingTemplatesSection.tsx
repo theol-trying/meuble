@@ -118,12 +118,14 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
   };
 
   const activeSpec = tabs.find((t) => t.id === activeKind)?.spec ?? '';
+  // Une jonction en bas de la joue, une en haut sauf sur un coffre ou sous un plateau vissé au montage.
+  const joints = activePlan.topJointYsMm ? 2 : 1;
   const joineryCard =
     method === 'excentriques'
-      ? { label: 'Excentriques Ø15', value: `${activePlan.jointLayout.camsMm.length * 2} tiges / joue` }
+      ? { label: 'Excentriques Ø15', value: `${activePlan.jointLayout.camsMm.length * joints} tiges / joue` }
       : method === 'vis_confirmat'
-        ? { label: 'Vis confirmat 7×50', value: `${activePlan.jointLayout.screwsMm.length * 2} vis / joue` }
-        : { label: 'Tourillons Ø8×30', value: `${activePlan.dowelHoles.length} trous / joue` };
+        ? { label: 'Vis confirmat 7×50', value: `${activePlan.jointLayout.screwsMm.length * joints} vis / joue` }
+        : { label: 'Tourillons Ø8×30', value: `${activePlan.jointLayout.dowelsMm.length * joints} trous / joue` };
 
   return (
     <section

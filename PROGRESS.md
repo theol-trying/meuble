@@ -11,23 +11,18 @@ Audit du 15/12/2026, corrections du plus au moins critique. Un commit poussé pa
 | 5 | Tarifs honnêtes (fin du faux « live » et des stocks inventés, prix perso CSV, découpe en ligne au m²) + nettoyage | ✅ |
 | 6 | Tests de non-régression, CI GitHub, en-têtes HTTP, cache, vérification en prod | ✅ |
 
-➜ REPRENDRE ICI (22/12/2026) : chantier « toutes les améliorations sauf l'appli hors ligne ». Les 5 lots sont fusionnés dans main EN LOCAL et sur la branche GitHub `integration/ameliorations`, PAS sur main distant, donc pas en prod.
+## Second chantier (18 au 23/12/2026) : toutes les améliorations sauf l'appli hors ligne
 
-Fait le 22/12 : interface fusionnée vérifiée dans le navigateur (niche, coulissantes en 3D, assemblage, temps de montage, notice, gabarits, calepinage, chutes en stock, veinage, glisser-déposer, commande groupée, lien partagé introuvable, mobile). Aperçu 3D fixe à l'écran pendant les réglages (il s'étirait avec le panneau), vue Perspective cadrée sur les meubles hauts, three.js et React dans des fichiers à part (code 3D propre à l'appli : 53 Ko au lieu de 662 Ko à retélécharger à chaque version) et préchargés.
+Mis en ligne le 23/12/2026 (push sur `main`).
 
-À FAIRE :
-1. Défauts vus à l'écran, à corriger :
-   - portes et vantaux hauts comptés « en travers du fil » (`lengthMm` = largeur) alors que la 3D montre un fil vertical : pièce hors panneau et alerte « dépassement » au calepinage ; mettre le fil dans la hauteur ;
-   - calepinage : au premier glisser, la barre de la pièce apparaît et décale les panneaux sous le curseur (la pièce tombe à côté) ;
-   - calepinage : un panneau vidé à la main reste compté et facturé ;
-   - gabarits : l'onglet « Charnière » s'ouvre même sans charnière, et le texte parle de « niche ou bloc tiroirs » pour des coulissantes ;
-   - la légende des calques DXF et la colle parlent de tourillons quel que soit l'assemblage choisi ;
-   - commande groupée : double parenthèse « (v1 (copie)) » ; mobile : barre de commandes par-dessus le bas du meuble, titre du site rogné.
-2. Relecture du code fusionné par angles (calepinage/coût, moteur atelier, client/serveur, interactions entre lots) : lancée le 22/12 puis arrêtée avant tout résultat, à refaire.
-3. Pas encore vérifié : contenu du ZIP et impression PDF depuis le navigateur, export GLB/AR, bandeau « Réveil du serveur… » avec un serveur endormi, thème sombre des nouveaux panneaux.
-4. Tests navigateur Playwright dans la CI.
-5. Pousser main, vérifier CI et prod, puis donner au propriétaire les étapes Render du site statique et `CORS_ORIGINS`.
+- Débit : panneaux partagés entre zones, découpe guillotine, stock de chutes, veinage continu, déplacements manuels liés au plan sur lequel ils ont été faits.
+- Atelier : choix de l'assemblage (tourillons, excentriques, vis confirmat), temps de montage, portes coulissantes, sous-pente, livret de gabarits, DXF et G-code tirés d'une seule source (`cheekMachining`, `cheekSide`).
+- Commandes : commande groupée de plusieurs projets, pièces prises sur chutes tenues à part, découpe à la cote.
+- Projets : synchronisation entre onglets et appareils, « Annuler » qui rend le meuble avec son projet et sa pièce, état de l'onglet gardé au rechargement (`src/lib/tabState.ts`).
+- Trois relectures du code par plusieurs agents, défauts confirmés corrigés. Tests : 167 unitaires, 21 dans un vrai navigateur (`npm run test:e2e`), les deux dans la CI.
 
-Worktrees des lots : dossier meuble-wt/<lot> à côté du dépôt (branches feat/<lot> déjà fusionnées, supprimables).
+➜ REPRENDRE ICI : rien en cours. Reste au propriétaire, s'il le souhaite : créer le site statique Render et `CORS_ORIGINS` (README, « Site statique (ouverture immédiate) »).
+
+Jamais vérifié : sortie sur une vraie machine CNC, réalité augmentée sur téléphone, montage réel. Prix des ferrures (rails, excentriques, confirmat) et durées de montage indicatifs.
 
 Sauvegarde locale : `npm run autosave` (instantané toutes les 2 min sur `refs/autosave/latest`).

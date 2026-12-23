@@ -2,7 +2,15 @@
 // Durées indicatives pour un amateur soigneux équipé d'une visseuse, découpe des panneaux non comprise
 // (faite en magasin ou en ligne). Le séchage (colle, finition) est compté à part : il n'occupe pas l'atelier.
 import { ASSEMBLY_METHOD_INFO, resolveAssemblyMethod } from './assembly.ts';
-import { countBaseHardware, countModuleHardware, countModuleJoinery, getModuleSlopeHeights, getEffectiveModuleDims } from './engine.ts';
+import {
+  countBaseHardware,
+  countModuleHardware,
+  countModuleJoinery,
+  getModuleSlopeHeights,
+  getEffectiveModuleDims,
+  isTopScrewedOnSite,
+  slopedTopScrewCount,
+} from './engine.ts';
 import { escapeHtml } from './escape.ts';
 import { MATERIALS_CATALOG } from './materials.ts';
 import type { AssemblyMethod, CutPiece, FurnitureConfig } from './types.ts';
@@ -37,6 +45,8 @@ export const ASSEMBLY_TIMES = {
   alignDowel: 1.5, // posé à sec
   confirmat: 1.5, // une passe au foret étagé + vissage
   dryFitPerModule: 5,
+  slopedTopFit: 10, // plateau rampant présenté et tracé sur place
+  slopedTopScrew: 4, // avant-trou incliné, fraisure, vis
   rearRailPerModule: 5,
   backPanel: { none: 0, hdf_3mm: 10, structural_15mm: 15 },
   shelf: 6, // 4 perçages Ø5, taquets, pose
@@ -120,6 +130,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
   let wallRails = 0;
   let antiTipBrackets = 0;
   let slopedModules = 0;
+  let onSiteTopMinutes = 0;
   let tallModules = 0;
   for (const mod of config.modules) {
     const j = countModuleJoinery(mod, config);
@@ -139,6 +150,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
     if (mod.interior.ledStrip) ledKits += 1;
     if (mod.interior.wardrobeRod) wardrobeRods += 1;
     if (mod.interior.trouserRack) trouserRacks += 1;
+    if (isTopScrewedOnSite(mod, config)) onSiteTopMinutes += T.slopedTopFit + T.slopedTopScrew * slopedTopScrewCount(mod);
     const dims = getEffectiveModuleDims(mod, config);
     if (getModuleSlopeHeights(mod, config, dims.heightMm).isSloped) slopedModules += 1;
     if (dims.heightMm >= 1800 || mod.level === 'upper_wall') tallModules += 1;
@@ -160,7 +172,7 @@ export function estimateAssembly(config: FurnitureConfig, cutList: CutPiece[], f
     [
       'carcass',
       `Perçages & montage des caissons (${ASSEMBLY_METHOD_INFO[method].shortLabel.toLowerCase()})`,
-      carcassMinutes,
+      carcassMinutes + onSiteTopMinutes,
     ],
     ['back', 'Traverses & fonds arrière', modulesCount * (T.rearRailPerModule + T.backPanel[config.backPanelType])],
     ['shelves', `Tablettes & taquets (${shelves})`, shelves * T.shelf],

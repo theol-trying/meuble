@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CAM_SPEC, DOWEL_SPEC, jointFastenerLayout } from './assembly.ts';
+import { estimateAssembly } from './assemblyEstimate.ts';
 import { computeModuleDrillingPlans, generate1To1DrillingSvg, generateAllDrillingTemplatePages } from './drilling.ts';
 import {
   buildCutList,
@@ -53,9 +54,9 @@ test('séparateur et vantaux : hauteur entre un fond et un plateau d’épaisseu
   }
   const cfg = sloped('niche');
   cfg.modules[0].interior.verticalDividers = 2;
-  // Deux séparateurs sous le rampant : à leur aplomb (tiers), pas à la hauteur du côté bas.
+  // Deux séparateurs sous le rampant : à leur aplomb, sous un plateau abaissé par le biais de la joue haute.
   const lengths = ['M1-S1', 'M1-S2'].map((c) => piece(cfg, c)?.lengthMm);
-  assert.deepEqual(lengths, [1867 - 33, 1533 - 33]);
+  assert.deepEqual(lengths, [1819, 1487]);
 });
 
 test('sous un rampant : perçages dans chaque joue, charnières du côté ferré, tiroirs sous le côté bas', () => {
@@ -233,6 +234,21 @@ test('rampant doux : la jonction du plateau est percée dans son axe réel, abai
   assert.ok(Math.abs(plan.topJointYsMm.left - (1000 - t * Math.tan(a) - t / (2 * Math.cos(a)))) < 0.1);
   assert.ok(Math.abs(plan.topJointYsMm.right - (940 - t / (2 * Math.cos(a)))) < 0.1);
   assert.deepEqual(piece(cfg, 'M1-JG')?.cheek?.jointYsMm, [7.5, plan.topJointYsMm.left]);
+
+  // Confirmat : le gabarit de la joue donne les mêmes cotes que les feuilles « Partie Haute » du livret.
+  const conf = { ...cfg, assemblyMethod: 'vis_confirmat' as AssemblyMethod };
+  const pages = generateAllDrillingTemplatePages(conf);
+  const template = pages.find((p) => p.svg.includes('VIS CONFIRMAT 7x50'));
+  const up = String(Math.round((1000 - plan.topJointYsMm.left) * 10) / 10).replace('.', ',');
+  assert.ok(template?.svg.includes('BORD BAS') && template.svg.includes(`En haut : ${up} mm joue gauche`));
+  assert.ok(pages.some((p) => p.svg.includes(`Jonction du plateau a ${up} mm du haut`)));
+
+  // Excentriques : la tige manquerait le boîtier, le plateau est vissé au montage.
+  const cams = { ...cfg, assemblyMethod: 'excentriques' as AssemblyMethod };
+  assert.equal(computeModuleDrillingPlans(cams)[0].topJointYsMm, null);
+  assert.deepEqual(piece(cams, 'M1-JG')?.cheek?.jointYsMm, [7.5]);
+  const cut = buildCutList(cams);
+  assert.equal(computeHardwareBom(cams, cut, calculateProjectCost(cams, cut)).items.find((i) => i.id === 'slope_screws')?.qty, 6);
 });
 
 test('taquets et embases de charnière : jamais deux trous qui se mordent', () => {
@@ -259,5 +275,18 @@ test('G-code : aucun commentaire imbriqué, côté de la joue écrit', () => {
     const nc = generateNestingGcode(computeInteractiveNesting(preset.config, cut), 3, preset.config);
     for (const line of nc.split('\n')) assert.doesNotMatch(line, /\([^)]*\(|\)[^(]+\)/, line);
     assert.match(nc, /\(Percage sur M\d+-J#1 gauche\)/);
+  }
+});
+
+test('plateau rampant vissé au montage : jamais annoncé plus rapide qu’un caisson droit', () => {
+  const carcass = (cfg: FurnitureConfig) => estimateAssembly(cfg, buildCutList(cfg)).stages.find((s) => s.id === 'carcass')?.minutes ?? 0;
+  for (const assemblyMethod of ['tourillons', 'excentriques', 'vis_confirmat'] as AssemblyMethod[]) {
+    for (const dividers of [0, 2]) {
+      const steep = { ...sloped('niche', 1200, 800), assemblyMethod };
+      steep.modules[0].interior.verticalDividers = dividers;
+      const straight = structuredClone(steep);
+      straight.modules[0].slopeEnabled = false;
+      assert.ok(carcass(steep) >= carcass(straight), `${assemblyMethod} ${dividers}`);
+    }
   }
 });

@@ -157,10 +157,12 @@ export function dividerJointLengthMm(carcassDepthMm: number, frontInsetMm = 0): 
 }
 
 /**
- * Pente la plus forte d'un plateau rampant dont la jonction se perce encore : au-delà, une cheville horizontale
- * ressortirait par sa face. Le plateau est alors tracé puis vissé à travers les joues au montage.
+ * Pente la plus forte d'un plateau rampant dont la jonction se perce encore. Au-delà, une cheville horizontale
+ * ressortirait par sa face, et une tige d'excentrique manquerait son boîtier (24 mm · tan de la pente : 0,4 mm
+ * à 1°). Le plateau est alors tracé puis vissé à travers les joues au montage.
  */
-export function isSlopedTopDrillable(bevelAngleDeg: number, topMm: number): boolean {
+export function isSlopedTopDrillable(bevelAngleDeg: number, topMm: number, method: AssemblyMethod = 'tourillons'): boolean {
+  if (method === 'excentriques') return bevelAngleDeg <= 1;
   return bevelAngleDeg <= (topMm >= 18 ? 8 : 5);
 }
 
@@ -212,10 +214,11 @@ export function cheekMachining(input: {
   trackMm?: number;
   /** Pente du plateau sous un rampant. */
   bevelAngleDeg?: number;
+  method?: AssemblyMethod;
   /** Hauteurs des trous d'embase de charnière, sur la même ligne que les taquets avant. */
   avoidYsMm?: number[];
 }): CheekMachining {
-  const { cheekMm, lowestCheekMm, depthMm, bottomMm, topMm, trackMm = 0, bevelAngleDeg = 0, avoidYsMm = [] } = input;
+  const { cheekMm, lowestCheekMm, depthMm, bottomMm, topMm, trackMm = 0, bevelAngleDeg = 0, method, avoidYsMm = [] } = input;
   // Coulissantes : la rangée avant recule derrière le double rail encastré.
   const front = 37 + trackMm;
   const shelfYsMm: number[] = [];
@@ -230,7 +233,7 @@ export function cheekMachining(input: {
     shelfXsMm: [front, Math.max(front + 96, depthMm - 37)],
     shelfYsMm,
     jointYsMm:
-      topMm > 0 && isSlopedTopDrillable(bevelAngleDeg, topMm)
+      topMm > 0 && isSlopedTopDrillable(bevelAngleDeg, topMm, method)
         ? [bottomMm / 2, Math.round((cheekMm - topAxisMm) * 10) / 10]
         : [bottomMm / 2],
   };

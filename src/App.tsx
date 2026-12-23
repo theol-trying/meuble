@@ -62,7 +62,7 @@ import {
   encodeSharePayload,
   readShareLocation,
 } from './lib/share';
-import { BEFORE_AUTO_RELOAD, saveTabState, takeTabState } from './lib/tabState';
+import { BEFORE_AUTO_RELOAD, reloadKeepingTab, saveTabState, takeTabState } from './lib/tabState';
 import type { SceneExportHandlers } from './three/FurnitureScene';
 
 const FurnitureScene = lazy(() =>
@@ -241,16 +241,18 @@ export default function App() {
     writeJson(STORAGE_KEYS.config, config);
   }, [config, isReadOnlyShare]);
 
-  // Rechargement automatique après une mise en ligne : l'état de l'onglet est repris au démarrage suivant.
+  // Rechargement lancé par l'application : l'état de l'onglet est repris au démarrage suivant. Pendant un partage
+  // en lecture seule, c'est celui du travail personnel mis de côté (son meuble est déjà dans le stockage).
   useEffect(() => {
-    if (isReadOnlyShare) return;
     const keep = () => {
-      const state = { config, projectId: activeProjectId, manualNesting, grainLockByZone };
-      saveTabState({ ...state, roomContext }, { ...state, roomContext: withoutRoomPhoto(roomContext) });
+      const { projectId } = sessionRef.current;
+      const room = isReadOnlyShare ? sessionRef.current.roomContext : roomContext;
+      const state = { ...(isReadOnlyShare ? {} : { config }), projectId, manualNesting, grainLockByZone };
+      saveTabState({ ...state, roomContext: room }, { ...state, roomContext: room && withoutRoomPhoto(room) });
     };
     window.addEventListener(BEFORE_AUTO_RELOAD, keep);
     return () => window.removeEventListener(BEFORE_AUTO_RELOAD, keep);
-  }, [isReadOnlyShare, config, activeProjectId, manualNesting, grainLockByZone, roomContext]);
+  }, [isReadOnlyShare, config, manualNesting, grainLockByZone, roomContext]);
 
   useEffect(() => {
     return () => {
@@ -261,7 +263,7 @@ export default function App() {
   // Lien autonome (#p=…) collé dans l'onglet déjà ouvert : seul le hash change, la page ne se recharge pas d'elle-même.
   useEffect(() => {
     const onHashChange = () => {
-      if (readShareLocation(window.location).hashPayload) window.location.reload();
+      if (readShareLocation(window.location).hashPayload) reloadKeepingTab();
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -344,7 +346,7 @@ export default function App() {
       replaceConfig(snap.config);
       if (snap.roomContext) setRoomContext(snap.roomContext);
       setSelectedModuleId(snap.config.modules[0]?.id ?? 'mod-1');
-      setManualNesting(NO_MANUAL_NESTING);
+      setActiveProjectId(null); // le projet personnel reste dans la session, et revient avec elle
     };
 
     void load();
@@ -410,7 +412,8 @@ export default function App() {
     () => nestingInputSignature(config, cutList, activeSupplier, grainLockByZone, nestingStock),
     [config, cutList, activeSupplier, grainLockByZone, nestingStock],
   );
-  const nestingOverrides = manualNesting.signature === nestingSignature ? manualNesting.overrides : NO_OVERRIDES;
+  const nestingOverrides =
+    !isReadOnlyShare && manualNesting.signature === nestingSignature ? manualNesting.overrides : NO_OVERRIDES;
   const staleMoveCount = manualNesting.signature === nestingSignature ? 0 : Object.keys(manualNesting.overrides).length;
   const changeNestingOverrides = useCallback(
     (updater: (prev: Record<string, ManualPieceOverride>) => Record<string, ManualPieceOverride>) =>
@@ -917,7 +920,7 @@ export default function App() {
             {shareError.canRetry && (
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={reloadKeepingTab}
                 className="px-2.5 py-1 font-semibold rounded-md bg-red-900 text-white dark:bg-red-700 cursor-pointer shrink-0"
               >
                 Réessayer

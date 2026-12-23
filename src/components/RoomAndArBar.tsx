@@ -1,6 +1,7 @@
 import { AlertTriangle, Camera, CheckCircle2, Download, Home, Plus, Smartphone, Trash2, X } from 'lucide-react';
 import { clampMm } from '../core/engine';
 import type { RoomCollisionWarning, RoomContextConfig } from '../core/types';
+import { readRoomPhoto } from '../lib/roomPhoto';
 
 interface RoomAndArBarProps {
   roomContext: RoomContextConfig;
@@ -473,10 +474,9 @@ export function RoomAndArBar({
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === 'string') {
-                            const dataUrl = reader.result;
+                        e.target.value = ''; // la même photo peut être choisie de nouveau
+                        void readRoomPhoto(file)
+                          .then((dataUrl) =>
                             onChangeRoomContext((p) => ({
                               ...p,
                               photoDataUrl: dataUrl,
@@ -484,10 +484,9 @@ export function RoomAndArBar({
                               photoOffsetXMm: p.photoOffsetXMm ?? 0,
                               photoOffsetYMm: p.photoOffsetYMm ?? 0,
                               photoOpacity: p.photoOpacity ?? 0.94,
-                            }));
-                          }
-                        };
-                        reader.readAsDataURL(file);
+                            })),
+                          )
+                          .catch(() => undefined);
                       }}
                     />
                   </label>

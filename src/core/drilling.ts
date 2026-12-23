@@ -95,6 +95,7 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
         topMm: hasTop ? tVis : 0,
         trackMm: moduleSlidingTrackMm(mod, config),
         bevelAngleDeg: moduleTopSlopeDeg(mod, config),
+        method,
         avoidYsMm: moduleHingePlateYsMm(mod, config),
       });
     const left = cheek(cheeks.leftMm);
@@ -269,6 +270,24 @@ export function topJointNote(plan: Pick<ModuleDrillingPlan, 'hasTop' | 'topJoint
  * Bande de joue à l'échelle 1:1, chant avant à gauche et haut du meuble en haut : elle couvre les hauteurs
  * `baseMm` à `baseMm + heightMm`. Tous les perçages viennent du plan, à leur cote réelle.
  */
+/**
+ * Axe des jonctions sur les gabarits de joue (excentriques, confirmat). Le même gabarit sert au bord haut et au bord
+ * bas quand les deux joues se percent à la même cote en haut ; sinon il est dessiné pour le bord bas.
+ */
+function cheekEdgeAxis(plan: ModuleDrillingPlan): { axisMm: number; bothEdges: boolean; edgeName: string; topLine: string | null } {
+  const top = plan.topJointYsMm && {
+    left: round1(plan.cheekHeightsMm.left - plan.topJointYsMm.left),
+    right: round1(plan.cheekHeightsMm.right - plan.topJointYsMm.right),
+  };
+  if (top && top.left === top.right) return { axisMm: top.left, bothEdges: true, edgeName: 'BORD HAUT OU BAS', topLine: null };
+  return {
+    axisMm: plan.bottomThicknessMm / 2,
+    bothEdges: false,
+    edgeName: 'BORD BAS',
+    topLine: top && `En haut : ${frNum(top.left)} mm joue gauche, ${frNum(top.right)} mm joue droite (feuilles Partie Haute)`,
+  };
+}
+
 function cheekStrip(
   plan: ModuleDrillingPlan,
   o: { ox: number; oy: number; widthMm: number; heightMm: number; baseMm: number; joints: boolean; topJointMm?: number },
@@ -437,12 +456,13 @@ export function generate1To1DrillingSvg(
     items.push(`<text x="${ox + 4}" y="${py + 50}" font-family="monospace" font-size="2.8" fill="#1d4ed8">Pointilles bleus : passage Ø8 dans le chant, a mi-epaisseur, prof. ${CAM_SPEC.edgeBoreDepthMm} mm</text>`);
 
     // 2. Joue vue de la face intérieure : bord haut (ou bas) en haut du gabarit.
+    const edge = cheekEdgeAxis(plan);
     const jy = py + 80;
-    items.push(`<text x="${ox}" y="${jy - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">2. JOUE, FACE INTERIEURE : TIGES Ø5 (BORD HAUT OU BAS)</text>`);
+    items.push(`<text x="${ox}" y="${jy - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">2. JOUE, FACE INTERIEURE : TIGES Ø5 (${edge.edgeName})</text>`);
     items.push(`<rect x="${ox}" y="${jy}" width="150" height="40" fill="#fafafa" stroke="#18181b" stroke-width="0.4" stroke-dasharray="3 2" />`);
     items.push(`<line x1="${ox}" y1="${jy}" x2="${ox + 150}" y2="${jy}" stroke="#18181b" stroke-width="0.9" />`);
     items.push(`<line x1="${ox}" y1="${jy}" x2="${ox}" y2="${jy + 40}" stroke="#18181b" stroke-width="0.9" />`);
-    const axisY = jy + tTop / 2;
+    const axisY = jy + edge.axisMm;
     items.push(`<line x1="${ox}" y1="${axisY}" x2="${ox + 150}" y2="${axisY}" stroke="#dc2626" stroke-width="0.25" stroke-dasharray="2 1.5" />`);
     for (const x of cams) {
       items.push(`<circle cx="${ox + x}" cy="${axisY}" r="2.5" fill="#dbeafe" stroke="#1d4ed8" stroke-width="0.45" />`);
@@ -451,8 +471,19 @@ export function generate1To1DrillingSvg(
     for (const x of dowels) {
       items.push(`<circle cx="${ox + x}" cy="${axisY}" r="4" fill="#ffffff" stroke="#18181b" stroke-width="0.45" />`);
     }
-    items.push(`<text x="${ox + 4}" y="${jy + 24}" font-family="monospace" font-size="2.8" fill="#18181b">Tige : Ø${CAM_SPEC.boltHoleDiameterMm} prof. ${CAM_SPEC.boltHoleDepthMm} mm, axe a ${frNum(tTop / 2)} mm du bord haut</text>`);
-    items.push(`<text x="${ox + 4}" y="${jy + 29}" font-family="monospace" font-size="2.8" fill="#18181b">(a ${frNum(tBottom / 2)} mm du bord bas, mi-epaisseur du fond)${dowels.length > 0 ? ' · tourillon Ø8 prof. 12' : ''}</text>`);
+    const dowelNote = dowels.length > 0 ? ' · tourillon Ø8 prof. 12' : '';
+    const rodLines = edge.bothEdges
+      ? [
+          `Tige : Ø${CAM_SPEC.boltHoleDiameterMm} prof. ${CAM_SPEC.boltHoleDepthMm} mm, axe a ${frNum(edge.axisMm)} mm du bord haut`,
+          `(a ${frNum(tBottom / 2)} mm du bord bas, mi-epaisseur du fond)${dowelNote}`,
+        ]
+      : [
+          `Tige : Ø${CAM_SPEC.boltHoleDiameterMm} prof. ${CAM_SPEC.boltHoleDepthMm} mm, axe a ${frNum(edge.axisMm)} mm du bord bas (mi-epaisseur du fond)${dowelNote}`,
+          ...(edge.topLine ? [edge.topLine] : []),
+        ];
+    rodLines.forEach((l, i) => {
+      items.push(`<text x="${ox + 4}" y="${jy + 24 + i * 5}" font-family="monospace" font-size="2.8" fill="#18181b">${escapeHtml(l)}</text>`);
+    });
 
     // 3. Positions réelles du module (gabarit symétrique).
     const ty = jy + 54;
@@ -475,13 +506,14 @@ export function generate1To1DrillingSvg(
       `<text x="${ox}" y="${oy - 5}" font-family="sans-serif" font-size="4" font-weight="bold" fill="#18181b">VIS CONFIRMAT 7x50 (foret etage Ø5 / Ø7 + fraisure Ø10)</text>`,
     );
     // 1. Joue vue de l'extérieur : bord haut (ou bas) en haut, chant avant à gauche.
+    const edge = cheekEdgeAxis(plan);
     const py = oy + 7;
-    items.push(`<text x="${ox}" y="${py - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">1. JOUE, FACE EXTERIEURE : PERCAGE TRAVERSANT</text>`);
+    items.push(`<text x="${ox}" y="${py - 2}" font-family="sans-serif" font-size="3.2" font-weight="bold" fill="#18181b">1. JOUE, FACE EXTERIEURE : PERCAGE TRAVERSANT (${edge.edgeName})</text>`);
     items.push(`<rect x="${ox}" y="${py}" width="150" height="50" fill="#fafafa" stroke="#18181b" stroke-width="0.4" stroke-dasharray="3 2" />`);
     items.push(`<line x1="${ox}" y1="${py}" x2="${ox + 150}" y2="${py}" stroke="#18181b" stroke-width="0.9" />`);
     items.push(`<line x1="${ox}" y1="${py}" x2="${ox}" y2="${py + 50}" stroke="#18181b" stroke-width="0.9" />`);
     items.push(`<text x="${ox - 3}" y="${py + 48}" transform="rotate(-90 ${ox - 3} ${py + 48})" font-family="monospace" font-size="2.8" fill="#18181b">CHANT AVANT (X = 0)</text>`);
-    const axisY = py + tTop / 2;
+    const axisY = py + edge.axisMm;
     items.push(`<line x1="${ox}" y1="${axisY}" x2="${ox + 150}" y2="${axisY}" stroke="#dc2626" stroke-width="0.25" stroke-dasharray="2 1.5" />`);
     for (const x of screws) {
       const cx = ox + x;
@@ -492,8 +524,18 @@ export function generate1To1DrillingSvg(
       items.push(`<circle cx="${cx}" cy="${axisY}" r="0.6" fill="#dc2626" />`);
       items.push(`<text x="${cx + 7}" y="${axisY + 9}" font-family="monospace" font-size="2.8" font-weight="bold" fill="#18181b">X=${x} · Ø7 traversant + fraisure Ø10</text>`);
     }
-    items.push(`<text x="${ox + 4}" y="${py + 30}" font-family="monospace" font-size="2.8" fill="#18181b">Axe a ${frNum(tTop / 2)} mm du bord haut (mi-epaisseur du plateau ${tTop} mm)</text>`);
-    items.push(`<text x="${ox + 4}" y="${py + 35}" font-family="monospace" font-size="2.8" fill="#18181b">et a ${frNum(tBottom / 2)} mm du bord bas (mi-epaisseur du fond ${tBottom} mm)</text>`);
+    const axisLines = edge.bothEdges
+      ? [
+          `Axe a ${frNum(edge.axisMm)} mm du bord haut (mi-epaisseur du plateau ${tTop} mm)`,
+          `et a ${frNum(tBottom / 2)} mm du bord bas (mi-epaisseur du fond ${tBottom} mm)`,
+        ]
+      : [
+          `Axe a ${frNum(edge.axisMm)} mm du bord bas (mi-epaisseur du fond ${tBottom} mm)`,
+          ...(edge.topLine ? [edge.topLine] : []),
+        ];
+    axisLines.forEach((l, i) => {
+      items.push(`<text x="${ox + 4}" y="${py + 30 + i * 5}" font-family="monospace" font-size="2.8" fill="#18181b">${escapeHtml(l)}</text>`);
+    });
 
     // 2. Chant de la pièce assemblée, à l'échelle de son épaisseur.
     const ey = py + 68;

@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { Archive, Download, FileCode2, FileJson, Printer, QrCode, Wrench } from 'lucide-react';
-import { computeHardwareBom, getMainLinearWidthMm, isTopScrewedOnSite, mountedDimensionsMm } from '../core/engine';
+import { computeHardwareBom, getMainLinearWidthMm, isTopScrewedOnSite, moduleTopSlopeDeg, mountedDimensionsMm } from '../core/engine';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from '../core/materials';
 import { computeInteractiveNesting } from '../core/nesting';
 import { splitCutListByStock } from '../core/offcuts';
@@ -188,6 +188,9 @@ export function CutlistAndNoticeSection({
   const groundW = getMainLinearWidthMm(config);
 
   const slopedTopCodes = config.modules.flatMap((m, i) => (isTopScrewedOnSite(m, config) ? [`M${i + 1}-H`] : []));
+  const slopeScrews = bom.items.find((it) => it.id === 'slope_screws');
+  const steepTop = config.modules.some((m) => moduleTopSlopeDeg(m, config) > 35);
+  const slopedDividers = config.modules.some((m) => isTopScrewedOnSite(m, config) && m.interior.verticalDividers > 0);
   const sideCodes = config.modules.map((_, i) => `M${i + 1}-J`).join(', ');
   const bottomCodes = config.modules.map((_, i) => `M${i + 1}-F`).join(', ');
   const backCodes = config.modules.map((_, i) => `M${i + 1}-D`).join(', ');
@@ -213,15 +216,15 @@ export function CutlistAndNoticeSection({
       title: joinery.title,
       piecesUsed: `${cutToSize ? `${toOrderQty} pièces livrées à la cote` : `${bom.totalCutPieces} pièces issues de ${boardsLabel}`}${stockBoardsCount > 0 ? ` et ${stockBoardsCount} chute${stockBoardsCount > 1 ? 's' : ''} en stock` : ''} (${sideCodes}…)`,
       hardwareUsed: joinery.hardwareUsed,
-      body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). ${joinery.drillingSentence}`,
+      body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). ${joinery.drillingSentence}${slopedTopCodes.length > 0 ? ` Ne percez pas ${slopedTopCodes.length > 1 ? 'les plateaux rampants' : 'le plateau rampant'} ${slopedTopCodes.join(', ')} : vissage au montage (étape 2).` : ''}`,
       tip: joinery.tip,
     },
     {
       num: '02',
       title: 'Montage des caissons & équerrage à 90°',
-      piecesUsed: `${sideCodes}, ${bottomCodes}, traverses M*-T${config.backPanelType !== 'none' ? ` + fonds ${backCodes}` : ''}`,
-      hardwareUsed: `${config.modules.length * 14} vis bois 4×35 mm${bom.backNailsOrScrewsQty > 0 ? ` · ${bom.backNailsOrScrewsQty} vis/pointes fond` : ''}`,
-      body: `${config.modules.some((m) => m.slopeEnabled) ? 'Étiquettes : joue #1 ou JG à gauche, joue #2 ou JD à droite.' : 'Étiquettes : joue #1 à gauche, joue #2 à droite.'} ${joinery.carcassSentence}${slopedTopCodes.length > 0 ? ` Plateau rampant (${slopedTopCodes.join(', ')}) : présentez-le entre les joues, tracez son épaisseur puis vissez-le à travers chaque joue (3 vis 5 × 60 mm, avant-trou Ø3 mm).` : ''} Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
+      piecesUsed: `${[sideCodes, bottomCodes, ...slopedTopCodes].join(', ')}, traverses M*-T${config.backPanelType !== 'none' ? ` + fonds ${backCodes}` : ''}`,
+      hardwareUsed: `${config.modules.length * 14} vis bois 4×35 mm${bom.backNailsOrScrewsQty > 0 ? ` · ${bom.backNailsOrScrewsQty} vis/pointes fond` : ''}${slopeScrews ? ` · ${slopeScrews.qty} vis bois 5×60 mm (plateau rampant)` : ''}`,
+      body: `${config.modules.some((m) => m.slopeEnabled) ? 'Étiquettes : joue #1 ou JG à gauche, joue #2 ou JD à droite.' : 'Étiquettes : joue #1 à gauche, joue #2 à droite.'} ${joinery.carcassSentence}${slopedTopCodes.length > 0 ? ` Plateau rampant (${slopedTopCodes.join(', ')}) : présentez-le entre les joues, tracez son épaisseur puis vissez-le à travers chaque joue (3 vis 5 × 60 mm, avant-trou Ø3 mm), foret et vis inclinés comme le plateau, dans son épaisseur : d’équerre à la joue, la vis ressortirait par sa face.${steepTop ? ' Pente forte : vissez plutôt un tasseau contre chaque joue, sous le plateau.' : ''}` : ''} Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
       tip: 'Un caisson parfaitement d’équerre garantit des façades alignées sans frottement.',
     },
     {
@@ -229,7 +232,7 @@ export function CutlistAndNoticeSection({
       title: 'Séparateurs, tablettes & câblage interne',
       piecesUsed: `Séparateurs M*-S, tablettes M*-E`,
       hardwareUsed: `${bom.shelfPegs5mmQty} taquets Ø5 mm${hasLed ? ` · ${bom.ledKitsCount} kit(s) LED 2700K` : ''}`,
-      body: `Fixez les séparateurs verticaux en respectant les portées prévues. Percez au gabarit Ø5 mm (profondeur 10 mm) aux hauteurs désirées pour poser les taquets d’étagère.${hasLed ? ' Collez et câblez les profilés LED sous la face supérieure avant de fermer.' : ''}${config.modules.some((m) => m.constraints.cableAccess) ? ' Réalisez les perçages passe-câbles Ø60 mm sur les fonds concernés.' : ''}`,
+      body: `Fixez les séparateurs verticaux en respectant les portées prévues.${slopedDividers ? ' Sous un plateau rampant vissé, vissez-le aussi dans chaque séparateur, par le dessus et d’aplomb (2 vis 5 × 60 mm, avant-trou Ø3 mm).' : ''} Percez au gabarit Ø5 mm (profondeur 10 mm) aux hauteurs désirées pour poser les taquets d’étagère.${hasLed ? ' Collez et câblez les profilés LED sous la face supérieure avant de fermer.' : ''}${config.modules.some((m) => m.constraints.cableAccess) ? ' Réalisez les perçages passe-câbles Ø60 mm sur les fonds concernés.' : ''}`,
       tip: 'Utilisez une butée de profondeur (ruban adhésif sur foret Ø5 mm) pour ne pas traverser les joues.',
     },
     {

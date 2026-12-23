@@ -391,12 +391,13 @@ export function computeInteractiveNesting(
     .map((list, order) => ({ list, order, rank: zoneRank(list) }))
     .sort((a, b) => a.rank - b.rank || a.order - b.order);
 
+  const stock = usableStock(cutList, options.offcutStock ?? []);
   const purchased: Array<Omit<BoardLayout, 'boardIndex'>> = [];
   const fromStock: Array<Omit<BoardLayout, 'boardIndex'>> = [];
   for (const { list } of orderedGroups) {
     const { materialId } = list[0];
     const offer = supplier.offers[materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[materialId];
-    const res = nestGroup(list, config, offer.boardLengthMm, offer.boardWidthMm, options.offcutStock ?? []);
+    const res = nestGroup(list, config, offer.boardLengthMm, offer.boardWidthMm, stock);
     purchased.push(...res.purchased);
     fromStock.push(...res.stock);
   }
@@ -488,6 +489,19 @@ export function computeInteractiveNesting(
   return options.keepEmptyBoards ? boards : boards.filter((b) => b.pieces.length > 0);
 }
 
+/** Chutes où au moins une pièce tient : les autres n'entrent ni dans le plan, ni dans son empreinte. */
+function usableStock(cutList: CutPiece[], stock: OffcutStockItem[]): OffcutStockItem[] {
+  return stock.filter((it) =>
+    cutList.some(
+      (p) =>
+        p.materialId === it.materialId &&
+        p.thicknessMm === it.thicknessMm &&
+        Math.min(p.lengthMm, p.widthMm) <= Math.min(it.lengthMm, it.widthMm) &&
+        Math.max(p.lengthMm, p.widthMm) <= Math.max(it.lengthMm, it.widthMm),
+    ),
+  );
+}
+
 /**
  * Empreinte de tout ce qui fixe le calepinage automatique (pièces, formats de panneau, trait de scie, fil,
  * chutes en stock). Des déplacements faits à la main ne valent que pour l'empreinte où ils ont été faits.
@@ -500,21 +514,11 @@ export function nestingInputSignature(
   offcutStock: OffcutStockItem[] = [],
 ): string {
   const materials = new Set(cutList.map((p) => p.materialId));
-  // Une chute où aucune pièce ne tient ne change rien au plan.
-  const isUsable = (it: OffcutStockItem) =>
-    cutList.some(
-      (p) =>
-        p.materialId === it.materialId &&
-        p.thicknessMm === it.thicknessMm &&
-        Math.min(p.lengthMm, p.widthMm) <= Math.min(it.lengthMm, it.widthMm) &&
-        Math.max(p.lengthMm, p.widthMm) <= Math.max(it.lengthMm, it.widthMm),
-    );
   const formats = [...materials].map((id) => {
     const offer = supplier.offers[id] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[id];
     return `${id}:${offer.boardLengthMm}x${offer.boardWidthMm}`;
   });
-  const stock = offcutStock
-    .filter(isUsable)
+  const stock = usableStock(cutList, offcutStock)
     .map((it) => `${it.materialId}:${it.thicknessMm}:${it.lengthMm}x${it.widthMm}*${it.qty}`)
     .sort();
   return JSON.stringify([

@@ -12,6 +12,7 @@ import {
   normalizeOffcutStock,
   projectPiecesFingerprint,
   splitCutListByStock,
+  type OffcutStockItem,
 } from './offcuts.ts';
 import { STARTER_PROJECT_PRESETS } from './presets.ts';
 import type { BoardLayout, CutPiece, FurnitureConfig, SupplierProfile } from './types.ts';
@@ -130,6 +131,16 @@ test('déplacements manuels : l’empreinte change avec les pièces, le format, 
   const tiny = normalizeOffcutStock([{ id: 't', materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 90, widthMm: 60 }]).items;
   assert.equal(sig(cfg, LM, LOCK, [...stock, ...tiny]), base);
   assert.equal(sig({ ...cfg, continuousGrainFronts: true }), base);
+  // Même nombreuses, les bandes trop étroites n'évincent pas la bonne chute du plan.
+  const strips = normalizeOffcutStock([
+    { id: 'b1', materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 5000, widthMm: 60, qty: 50 },
+    { id: 'b2', materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 4900, widthMm: 60, qty: 50 },
+  ]).items;
+  const plan = (offcutStock: OffcutStockItem[]) =>
+    computeInteractiveNesting(cfg, buildCutList(cfg), LM, { grainLockByZone: LOCK, overrides: {}, offcutStock });
+  assert.ok(plan(stock).some((b) => b.fromStock));
+  assert.equal(sig(cfg, LM, LOCK, [...stock, ...strips]), base);
+  assert.deepEqual(plan([...stock, ...strips]), plan(stock));
 });
 
 test('façade déplacée à la main : son bloc perd le repère de veinage continu', () => {

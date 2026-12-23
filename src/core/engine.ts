@@ -276,7 +276,12 @@ export function moduleTopSlopeDeg(mod: ModuleConfig, config: FurnitureConfig): n
 
 /** Plateau trop incliné pour une jonction percée : tracé et vissé à travers les joues au montage. */
 export function isTopScrewedOnSite(mod: ModuleConfig, config: FurnitureConfig): boolean {
-  return !isSlopedTopDrillable(moduleTopSlopeDeg(mod, config), config.visibleThicknessMm);
+  return !isSlopedTopDrillable(moduleTopSlopeDeg(mod, config), config.visibleThicknessMm, resolveAssemblyMethod(config));
+}
+
+/** Vis d'un plateau rampant posé au montage : 3 par joue, 2 par séparateur. */
+export function slopedTopScrewCount(mod: ModuleConfig): number {
+  return 6 + 2 * mod.interior.verticalDividers;
 }
 
 /** Hauteurs des trous d'embase des charnières de porte, depuis le bas de la joue. */
@@ -844,6 +849,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         topMm: topT,
         trackMm: moduleSlidingTrackMm(mod, config),
         bevelAngleDeg: slope.bevelAngleDeg,
+        method: resolveAssemblyMethod(config),
         avoidYsMm: moduleHingePlateYsMm(mod, config),
       });
     // Tablettes et séparateurs s'arrêtent derrière le double rail des portes coulissantes.
@@ -1167,15 +1173,22 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
 
     // 7. Interior vertical dividers
     const dividers = mod.interior.verticalDividers;
-    // Sous un rampant chaque séparateur a sa hauteur, prise à son aplomb (comme dans la vue 3D).
+    // Sous un rampant chaque séparateur s'arrête sous le plateau, à son aplomb, côté le plus haut de sa coupe biaise.
+    // Le plateau s'aligne sur l'arête intérieure des joues, abaissée par le biais de la joue haute (cheekMachining).
+    const slopeRad = (slope.bevelAngleDeg * Math.PI) / 180;
+    const leftHigh = slope.leftHeightMm > slope.rightHeightMm;
+    const topEdgeL = slope.leftHeightMm - (leftHigh ? tVis * Math.tan(slopeRad) : 0);
+    const topEdgeR = slope.rightHeightMm - (leftHigh ? 0 : tVis * Math.tan(slopeRad));
+    const bayW = (innerW - dividers * tHid) / (dividers + 1);
+    const slopedDividerMm = (i: number) => {
+      const x = leftHigh ? (i + 1) * bayW + i * tHid : (i + 1) * (bayW + tHid);
+      return Math.max(100, Math.floor(topEdgeL + ((topEdgeR - topEdgeL) * x) / innerW - tVis / Math.cos(slopeRad)) - tHid);
+    };
     const dividerRuns = slope.isSloped
       ? Array.from({ length: dividers }, (_, i) => ({
           code: dividers > 1 ? `${prefix}-S${i + 1}` : `${prefix}-S`,
           qty: 1,
-          lengthMm: Math.max(
-            100,
-            Math.round(slope.leftHeightMm + ((slope.rightHeightMm - slope.leftHeightMm) * (i + 1)) / (dividers + 1)) - tVis - tHid,
-          ),
+          lengthMm: slopedDividerMm(i),
         }))
       : dividers > 0
         ? [{ code: `${prefix}-S`, qty: dividers, lengthMm: innerH }]
@@ -1609,8 +1622,7 @@ export function computeHardwareBom(
   let slopedTopScrewsQty = 0;
 
   for (const mod of config.modules) {
-    // Plateau rampant vissé au montage : 3 vis par joue, 2 par séparateur.
-    if (isTopScrewedOnSite(mod, config)) slopedTopScrewsQty += 6 + 2 * mod.interior.verticalDividers;
+    if (isTopScrewedOnSite(mod, config)) slopedTopScrewsQty += slopedTopScrewCount(mod);
     const bays = mod.interior.verticalDividers + 1;
     woodScrews4x35Qty += mod.interior.verticalDividers * 6;
     const joinery = countModuleJoinery(mod, config);
@@ -1680,7 +1692,7 @@ export function computeHardwareBom(
   ];
 
   if (slopedTopScrewsQty > 0) {
-    items.push({ id: 'slope_screws', label: 'Vis bois pour plateau rampant', spec: '5 × 60 mm, posées au montage', qty: slopedTopScrewsQty, unit: 'pcs' });
+    items.push({ id: 'slope_screws', label: 'Vis bois pour plateau rampant', spec: '5 × 60 mm, posées au montage (inclinaison : voir la notice)', qty: slopedTopScrewsQty, unit: 'pcs' });
   }
   if (interModuleBoltsQty > 0) {
     items.push({ id: 'inter', label: 'Vis d’assemblage inter-caissons', spec: 'Douille M6 + vis 30 mm', qty: interModuleBoltsQty, unit: 'pcs' });

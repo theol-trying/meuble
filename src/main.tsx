@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { BEFORE_AUTO_RELOAD } from './lib/tabState.ts';
+import { reloadKeepingTab } from './lib/tabState.ts';
 import './index.css';
 
 // Nouvelle version publiée pendant que la page était ouverte : ses fichiers à empreinte ont changé de nom et
@@ -17,8 +17,7 @@ window.addEventListener('vite:preloadError', (event) => {
     return; // sans mémoire du rechargement, on risquerait une boucle
   }
   event.preventDefault();
-  window.dispatchEvent(new Event(BEFORE_AUTO_RELOAD));
-  window.location.reload();
+  reloadKeepingTab();
 });
 
 createRoot(document.getElementById('root')!).render(

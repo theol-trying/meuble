@@ -63,13 +63,31 @@ test('copie d’un lien partagé : « Annuler » ramène le meuble personnel', a
   expect(errors).toEqual([]);
 });
 
-test('lien autonome collé dans l’onglet déjà ouvert', async ({ page }) => {
+test('lien autonome collé dans l’onglet déjà ouvert : le travail personnel revient entier', async ({ page }) => {
   await openApp(page);
+  await saveAs(page, 'Mon projet');
+  await page.getByTestId('btn-toggle-room').click();
+  const wall = page.getByTestId('room-context-panel').getByLabel('Largeur mur (mm)');
+  await wall.fill('3350');
   const payload = await encodeSharePayload({ title: 'Collé', authorName: 'Atelier', config: namedConfig('Collé', 900) });
   await page.evaluate((hash) => {
     window.location.hash = hash;
   }, `p=${payload}`);
   await expect(page.getByTestId('readonly-share-banner')).toContainText('Collé');
+  // Un second lien collé pendant le partage ne perd rien non plus.
+  const other = await encodeSharePayload({ title: 'Second', authorName: 'Atelier', config: namedConfig('Second', 700) });
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `p=${other}`);
+  await expect(page.getByTestId('readonly-share-banner')).toContainText('Second');
+  await page.getByTestId('btn-clone-shared').click();
+  await page.getByTestId('btn-undo').click();
+  await expect(wall).toHaveValue('3350');
+  await page.getByTestId('btn-open-library').click();
+  await expect(nameField(page)).toHaveValue('Mon projet');
+  await library(page).getByTestId('btn-save-project').click();
+  await expect(library(page)).toContainText('Projet enregistré.');
+  expect(await stored(page, 'projects')).toHaveLength(1);
 });
 
 test('deux onglets : les projets enregistrés dans chacun sont tous gardés', async ({ page, context }) => {
@@ -187,4 +205,31 @@ test('nouvelle version publiée pendant la visite : l’onglet se recharge sans 
   await library(page).getByTestId('btn-save-project').click();
   await expect(library(page)).toContainText('Projet enregistré.');
   expect(await stored(page, 'projects')).toHaveLength(1);
+});
+
+test('photo du mur de plusieurs mégaoctets : réduite, puis gardée au rechargement automatique', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('btn-toggle-room').click();
+  // Bruit en 3000 × 2000 : incompressible, comme une grande photo de téléphone.
+  const png = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3000;
+    canvas.height = 2000;
+    const ctx = canvas.getContext('2d')!;
+    const data = ctx.createImageData(3000, 2000);
+    for (let i = 0; i < data.data.length; i += 4) {
+      const v = 90 + Math.random() * 60 + (i % 12000) / 200;
+      data.data.set([v, v, v, 255], i);
+    }
+    ctx.putImageData(data, 0, 0);
+    return canvas.toDataURL('image/jpeg', 0.97).split(',')[1];
+  });
+  expect(png.length).toBeGreaterThan(3_000_000);
+  await page.getByTestId('input-room-photo').setInputFiles({ name: 'mur.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(png, 'base64') });
+  await expect(page.getByText('Changer la photo')).toBeVisible();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.evaluate(() => void window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }))),
+  ]);
+  await expect(page.getByText('Changer la photo')).toBeVisible({ timeout: 30_000 });
 });
