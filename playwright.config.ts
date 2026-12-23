@@ -9,7 +9,7 @@ const isCi = Boolean(process.env.CI);
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 60_000,
+  timeout: isCi ? 150_000 : 60_000, // 3D calculée par le processeur en CI
   expect: { timeout: 10_000 },
   fullyParallel: true,
   workers: isCi ? 2 : 4,
