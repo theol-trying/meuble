@@ -201,7 +201,7 @@ function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], co
     <tbody>${hwHtml}</tbody>
   </table>
   <h2>Consommables &amp; Finition (2 couches)</h2>
-  <p style="font-size:12px;">Surface brute : ${consumables.finishSurfaceM2.toFixed(2)} m² · Pots huile/vernis : ${consumables.finishCansQty} · Colle D3 : ${consumables.glueBottles250mlQty} flacon(s) · Rouleaux chant 10 m : ${consumables.edgeRolls10mQty}</p>
+  <p style="font-size:12px;">Surface brute : ${consumables.finishSurfaceM2.toFixed(2)} m² · Pots huile/vernis : ${consumables.finishCansQty} · Colle D3 : ${consumables.glueBottles250mlQty > 0 ? `${consumables.glueBottles250mlQty} flacon(s)` : 'aucune (assemblage à sec)'} · Rouleaux chant 10 m : ${consumables.edgeRolls10mQty}</p>
 </body>
 </html>`;
 }
@@ -222,7 +222,7 @@ export function buildCompleteProjectZip(params: {
     { path: '01-Notice-Montage-Quincaillerie.html', content: buildNoticeSummaryHtml(config, cutList, cost) },
     { path: '02-Bon-Comptoir-GSB.html', content: formatForGsbCounterHtml(config, cutList, cost, supplierName) },
     { path: '03-Liste-Decoupe.csv', content: buildCutlistCsv(cutList, config, cost, nestingBoards) },
-    { path: '04-Calepinage-CNC-Calques.dxf', content: generateNestingDxf(nestingBoards) },
+    { path: '04-Calepinage-CNC-Calques.dxf', content: generateNestingDxf(nestingBoards, config) },
     { path: '05-Usinage-CNC-3Axes.nc', content: generateNestingGcode(nestingBoards, config.sawKerfMm) },
     { path: '06-Etiquettes-Atelier-QR.html', content: generateWorkshopLabelsHtml(config, labels) },
     { path: '07-Calepinage-CNC.svg', content: generateNestingSvg(nestingBoards, config.sawKerfMm) },

@@ -258,6 +258,10 @@ export interface CutPiece {
   cutShape?: 'rect' | 'trapezoid' | 'mitre';
   slopeLeftMm?: number;
   slopeRightMm?: number;
+  /** Pièce debout débitée couchée : sa hauteur est portée par la longueur (sens du fil). Portes et vantaux. */
+  heightAlongLength?: boolean;
+  /** Chant ferré, meuble vu de face (cuvettes Ø35 percées sur la face intérieure). */
+  hingeSide?: 'left' | 'right' | 'bottom';
   note: string;
 }
 
@@ -382,6 +386,10 @@ export interface PlacedCutPiece {
   cutShape?: 'rect' | 'trapezoid' | 'mitre';
   slopeLeftMm?: number;
   slopeRightMm?: number;
+  /** Pièce debout débitée couchée : sa hauteur est portée par la longueur (sens du fil). Portes et vantaux. */
+  heightAlongLength?: boolean;
+  /** Chant ferré, meuble vu de face (cuvettes Ø35 percées sur la face intérieure). */
+  hingeSide?: 'left' | 'right' | 'bottom';
   /** Façades débitées d'un seul tenant pour que le fil se suive (repère de la ligne de débit). */
   grainMatchGroup?: string;
 }

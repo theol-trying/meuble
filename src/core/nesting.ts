@@ -1,7 +1,10 @@
+import { CONFIRMAT_SPEC, CAM_SPEC, DOWEL_SPEC, jointFastenerLayout, resolveAssemblyMethod } from './assembly.ts';
 import { analyzeGuillotine, isUsableOffcut, packGuillotine, type PackBinSpec, type PackItem } from './guillotine.ts';
+import { HINGE_CUP_AXIS_MM, hingeOffsetsMm } from './hinges.ts';
 import { MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { expandStockForMaterial, type OffcutStockItem } from './offcuts.ts';
 import type {
+  AssemblyMethod,
   BoardLayout,
   BoardOffcut,
   CutPiece,
@@ -20,6 +23,11 @@ export interface NestingOptions {
   overrides: Record<string, ManualPieceOverride>;
   /** Chutes en stock de l'utilisateur : garnies avant d'acheter des panneaux. */
   offcutStock?: OffcutStockItem[];
+  /**
+   * Garder les panneaux vidés à la main (plan de travail à l'écran, où l'on peut y reposer une pièce).
+   * Par défaut ils sont retirés : ni achetés, ni exportés. La numérotation des autres ne change pas.
+   */
+  keepEmptyBoards?: boolean;
 }
 
 export function isMaterialGrained(materialId: MaterialId): boolean {
@@ -68,6 +76,8 @@ interface ExpandablePiece {
   cutShape?: 'rect' | 'trapezoid' | 'mitre';
   slopeLeftMm?: number;
   slopeRightMm?: number;
+  heightAlongLength?: boolean;
+  hingeSide?: CutPiece['hingeSide'];
 }
 
 /** Pièces posées d'un seul tenant : une pièce seule, ou les façades d'un module à veinage continu. */
@@ -107,15 +117,17 @@ function toPlaced(
     cutShape: piece.cutShape,
     slopeLeftMm: piece.slopeLeftMm,
     slopeRightMm: piece.slopeRightMm,
+    heightAlongLength: piece.heightAlongLength,
+    hingeSide: piece.hingeSide,
   };
   if (grainMatchGroup) placed.grainMatchGroup = grainMatchGroup;
   return placed;
 }
 
 /**
- * Unités à ranger. Veinage continu : les façades d'une même ligne de débit (tiroirs empilés, vantaux
- * d'une double porte) forment un bloc posé tel qu'il apparaît sur le meuble, trait de scie compris,
- * jamais pivoté. Un bloc plus grand que le panneau retombe sur des pièces séparées.
+ * Unités à ranger. Veinage continu : les façades d'une même ligne de débit (tiroirs, vantaux d'une double
+ * porte ou coulissants) forment un bloc aligné dans le sens du fil, trait de scie compris, jamais pivoté.
+ * Un bloc plus grand que le panneau retombe sur des pièces séparées.
  */
 function buildUnits(
   items: ExpandablePiece[],
@@ -149,8 +161,9 @@ function buildUnits(
       continue;
     }
     const first = list[0];
-    // Tiroirs : façades empilées (la première en haut) ; vantaux : côte à côte (le premier à gauche).
-    const stacked = first.code.endsWith('-TF');
+    // Tiroirs empilés (le premier en haut) et vantaux hauts débités couchés, tête à droite (celui de gauche en
+    // haut) : les pièces se suivent dans la largeur du panneau. Vantaux plus larges que hauts : bout à bout.
+    const stacked = first.code.endsWith('-TF') || first.heightAlongLength === true;
     const w = stacked ? first.lengthMm : list.length * first.lengthMm + (list.length - 1) * kerf;
     const h = stacked ? list.length * first.widthMm + (list.length - 1) * kerf : first.widthMm;
     if (w > boardLengthMm || h > boardWidthMm) {
@@ -335,6 +348,8 @@ export function computeInteractiveNesting(
         cutShape: row.cutShape,
         slopeLeftMm: row.slopeLeftMm,
         slopeRightMm: row.slopeRightMm,
+        heightAlongLength: row.heightAlongLength,
+        hingeSide: row.hingeSide,
       });
     }
   });
@@ -421,10 +436,102 @@ export function computeInteractiveNesting(
     const { zone, zones } = mainZone(board.pieces, board.zone);
     board.zone = zone;
     board.zones = zones;
-    board.offcuts = computeBoardOffcuts(board, kerf);
+    board.offcuts = board.pieces.length > 0 ? computeBoardOffcuts(board, kerf) : [];
   }
 
-  return boards;
+  return options.keepEmptyBoards ? boards : boards.filter((b) => b.pieces.length > 0);
+}
+
+interface BoardPoint {
+  xMm: number;
+  yMm: number;
+}
+
+/** Repère de la pièce (x dans la longueur, y dans la largeur, origine en haut à gauche) → panneau. */
+function toBoardPoint(p: PlacedCutPiece, x: number, y: number): BoardPoint {
+  return p.rotated ? { xMm: p.xMm + p.widthMm - y, yMm: p.yMm + x } : { xMm: p.xMm + x, yMm: p.yMm + y };
+}
+
+/**
+ * Contour d'une pièce sous rampant, en coordonnées panneau (origine en haut à gauche), ou null si la
+ * découpe est un simple rectangle. Une façade ferrée est vue côté intérieur, la face qui reçoit les
+ * cuvettes : sa gauche et sa droite sont donc inversées par rapport au meuble vu de face.
+ */
+export function placedPieceOutline(p: PlacedCutPiece): BoardPoint[] | null {
+  if (p.cutShape !== 'trapezoid' || !p.slopeLeftMm || !p.slopeRightMm) return null;
+  const mirrored = p.hingeSide !== undefined;
+  const heightMm = p.heightAlongLength ? p.lengthMm : p.widthMm;
+  const left = Math.min(heightMm, mirrored ? p.slopeRightMm : p.slopeLeftMm);
+  const right = Math.min(heightMm, mirrored ? p.slopeLeftMm : p.slopeRightMm);
+  const local: Array<[number, number]> = p.heightAlongLength
+    ? // Porte couchée d'un quart de tour : pied à gauche, côté gauche en haut.
+      [[0, p.widthMm], [right, p.widthMm], [left, 0], [0, 0]]
+    : [[0, p.widthMm], [p.lengthMm, p.widthMm], [p.lengthMm, p.widthMm - right], [0, p.widthMm - left]];
+  return local.map(([x, y]) => toBoardPoint(p, x, y));
+}
+
+/** Contour de coupe : trapèze ou rectangle, sens antihoraire vu en repère CNC, départ en bas à gauche. */
+function cutContour(p: PlacedCutPiece): BoardPoint[] {
+  const outline = placedPieceOutline(p);
+  if (outline) return outline;
+  const { wMm, hMm } = getPlacedDimensions(p);
+  return [
+    { xMm: p.xMm, yMm: p.yMm + hMm },
+    { xMm: p.xMm + wMm, yMm: p.yMm + hMm },
+    { xMm: p.xMm + wMm, yMm: p.yMm },
+    { xMm: p.xMm, yMm: p.yMm },
+  ];
+}
+
+/** Axes des cuvettes Ø35 d'une porte ou d'un abattant, face intérieure vers le haut. */
+export function hingeCupCenters(p: PlacedCutPiece): BoardPoint[] {
+  if (!p.hingeSide) return [];
+  if (p.hingeSide === 'bottom') {
+    return hingeOffsetsMm(p.lengthMm, 2).map((x) => toBoardPoint(p, x, p.widthMm - HINGE_CUP_AXIS_MM));
+  }
+  const heightMm = p.heightAlongLength ? p.lengthMm : p.widthMm;
+  const slopedHeight = p.hingeSide === 'left' ? p.slopeLeftMm : p.slopeRightMm;
+  const edgeMm = p.cutShape === 'trapezoid' && slopedHeight ? Math.min(heightMm, slopedHeight) : heightMm;
+  const offsets = hingeOffsetsMm(edgeMm);
+  // Vu de l'intérieur, le côté gauche du meuble passe à droite, donc en bas une fois la porte couchée.
+  if (p.heightAlongLength) {
+    const y = p.hingeSide === 'left' ? p.widthMm - HINGE_CUP_AXIS_MM : HINGE_CUP_AXIS_MM;
+    return offsets.map((x) => toBoardPoint(p, x, y));
+  }
+  const x = p.hingeSide === 'left' ? p.lengthMm - HINGE_CUP_AXIS_MM : HINGE_CUP_AXIS_MM;
+  return offsets.map((fromBottom) => toBoardPoint(p, x, p.widthMm - fromBottom));
+}
+
+/** Réglages du projet utiles aux usinages (défaut : tourillons, panneaux de 18 mm). */
+export type MachiningConfig = Pick<FurnitureConfig, 'assemblyMethod' | 'visibleThicknessMm' | 'hiddenThicknessMm'>;
+
+export interface DxfLayer {
+  name: string;
+  color: number;
+  /** Usinage porté par le calque, pour la légende. */
+  label?: string;
+}
+
+const JOINERY_LAYERS: Record<AssemblyMethod, DxfLayer[]> = {
+  tourillons: [{ name: 'DRILL_DOWEL_8MM', color: 2, label: 'tourillons' }],
+  excentriques: [
+    { name: 'DRILL_DOWEL_8MM', color: 2, label: 'tourillons d’alignement' },
+    { name: 'DRILL_CAM_BOLT_5MM', color: 30, label: 'tiges d’excentriques' },
+  ],
+  vis_confirmat: [{ name: 'DRILL_CONFIRMAT_7MM', color: 30, label: 'vis confirmat' }],
+};
+
+/** Calques du DXF selon le mode d'assemblage : même source pour le fichier et la légende à l'écran. */
+export function nestingDxfLayers(method: AssemblyMethod): DxfLayer[] {
+  return [
+    { name: 'BOARD_OUTLINE', color: 7 },
+    { name: 'CUT_PIECES', color: 1 },
+    { name: 'DADO_BACK_3X8', color: 4, label: 'rainure fond' },
+    { name: 'POCKET_HINGE_35MM', color: 5, label: 'cuvettes Ø35' },
+    { name: 'DRILL_SYS32_5MM', color: 6, label: 'Système 32' },
+    ...JOINERY_LAYERS[method],
+    { name: 'LABELS', color: 3 },
+  ];
 }
 
 /**
@@ -473,11 +580,9 @@ export function generateNestingSvg(boards: BoardLayout[], kerfMm: number): strin
       const { wMm, hMm } = getPlacedDimensions(p);
       const fill = p.hasCollision || p.outOfBounds ? '#fecaca' : '#fef3c7';
       const stroke = p.hasCollision || p.outOfBounds ? '#dc2626' : '#92400e';
-      if (p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated) {
-        const hL = Math.min(hMm, p.slopeLeftMm);
-        const hR = Math.min(hMm, p.slopeRightMm);
-        const yBot = p.yMm + hMm;
-        const pts = `${p.xMm},${yBot} ${p.xMm + wMm},${yBot} ${p.xMm + wMm},${yBot - hR} ${p.xMm},${yBot - hL}`;
+      const outline = placedPieceOutline(p);
+      if (outline) {
+        const pts = outline.map((pt) => `${pt.xMm},${pt.yMm}`).join(' ');
         elements.push(
           `  <rect x="${p.xMm}" y="${p.yMm}" width="${wMm}" height="${hMm}" fill="none" stroke="${stroke}" stroke-width="1" stroke-dasharray="8 6" />`,
           `  <polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="2.5" />`,
@@ -509,7 +614,11 @@ ${elements.join('\n')}
 </svg>`;
 }
 
-export function generateNestingDxf(boards: BoardLayout[]): string {
+export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConfig): string {
+  const method = resolveAssemblyMethod(config ?? {});
+  const layers = nestingDxfLayers(method);
+  const bottomInsetMm = (config?.hiddenThicknessMm ?? 18) / 2;
+  const topInsetMm = (config?.visibleThicknessMm ?? 18) / 2;
   const lines: string[] = [
     '0',
     'SECTION',
@@ -530,77 +639,8 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
     '2',
     'LAYER',
     '70',
-    '7',
-    '0',
-    'LAYER',
-    '2',
-    'BOARD_OUTLINE',
-    '70',
-    '0',
-    '62',
-    '7',
-    '6',
-    'CONTINUOUS',
-    '0',
-    'LAYER',
-    '2',
-    'CUT_PIECES',
-    '70',
-    '0',
-    '62',
-    '1',
-    '6',
-    'CONTINUOUS',
-    '0',
-    'LAYER',
-    '2',
-    'DADO_BACK_3X8',
-    '70',
-    '0',
-    '62',
-    '4',
-    '6',
-    'CONTINUOUS',
-    '0',
-    'LAYER',
-    '2',
-    'POCKET_HINGE_35MM',
-    '70',
-    '0',
-    '62',
-    '5',
-    '6',
-    'CONTINUOUS',
-    '0',
-    'LAYER',
-    '2',
-    'DRILL_SYS32_5MM',
-    '70',
-    '0',
-    '62',
-    '6',
-    '6',
-    'CONTINUOUS',
-    '0',
-    'LAYER',
-    '2',
-    'DRILL_DOWEL_8MM',
-    '70',
-    '0',
-    '62',
-    '2',
-    '6',
-    'CONTINUOUS',
-    '0',
-    'LAYER',
-    '2',
-    'LABELS',
-    '70',
-    '0',
-    '62',
-    '3',
-    '6',
-    'CONTINUOUS',
+    String(layers.length),
+    ...layers.flatMap((l) => ['0', 'LAYER', '2', l.name, '70', '0', '62', String(l.color), '6', 'CONTINUOUS']),
     '0',
     'ENDTAB',
     '0',
@@ -690,43 +730,51 @@ export function generateNestingDxf(boards: BoardLayout[]): string {
       const { wMm, hMm } = getPlacedDimensions(p);
       // Convert top-origin SVG y to bottom-origin CAD y
       const cadY = offsetY + (board.boardWidthMm - p.yMm - hMm);
+      const toCad = (pt: BoardPoint) => ({ x: pt.xMm, y: offsetY + board.boardWidthMm - pt.yMm });
+      /** Perçage donné dans le repère de la pièce. */
+      const drill = (layer: string, x: number, y: number, radius: number) => {
+        const c = toCad(toBoardPoint(p, x, y));
+        addCircle(layer, c.x, c.y, radius);
+      };
+      /** Rainure de 4 mm le long du chant arrière (en haut de la pièce), à 12 mm du bord. */
+      const backGroove = (insetMm: number) => {
+        const a = toCad(toBoardPoint(p, insetMm, 12));
+        const b = toCad(toBoardPoint(p, insetMm + Math.max(40, p.lengthMm - 2 * insetMm), 16));
+        addRect('DADO_BACK_3X8', Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      };
 
-      if (p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated) {
-        const hL = Math.min(hMm, p.slopeLeftMm);
-        const hR = Math.min(hMm, p.slopeRightMm);
-        addLine('CUT_PIECES', p.xMm, cadY, p.xMm + wMm, cadY);
-        addLine('CUT_PIECES', p.xMm + wMm, cadY, p.xMm + wMm, cadY + hR);
-        addLine('CUT_PIECES', p.xMm + wMm, cadY + hR, p.xMm, cadY + hL);
-        addLine('CUT_PIECES', p.xMm, cadY + hL, p.xMm, cadY);
-      } else {
-        addRect('CUT_PIECES', p.xMm, cadY, wMm, hMm);
-      }
+      const contour = cutContour(p).map(toCad);
+      contour.forEach((a, i) => {
+        const b = contour[(i + 1) % contour.length];
+        addLine('CUT_PIECES', a.x, a.y, b.x, b.y);
+      });
 
       // CNC machining layers by part code
-      const suffix = p.code.split('-')[1] ?? '';
+      const suffix = p.code.split('-').pop() ?? '';
       if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
-        // Back panel dado groove (12 mm from rear edge, 4 mm wide, 8 mm deep)
-        addRect('DADO_BACK_3X8', p.xMm + 10, cadY + hMm - 16, Math.max(40, wMm - 20), 4);
-        // System 32 shelf holes Ø5 mm along front & rear rows
-        const stepCount = Math.max(2, Math.floor((wMm - 128) / 32));
+        const L = p.lengthMm;
+        const W = p.widthMm;
+        backGroove(10);
+        // System 32 shelf holes Ø5 mm along front & rear rows (chant avant en bas de la pièce)
+        const stepCount = Math.max(2, Math.floor((L - 128) / 32));
         for (let s = 0; s < Math.min(18, stepCount); s++) {
-          const hx = p.xMm + 64 + s * 32;
-          addCircle('DRILL_SYS32_5MM', hx, cadY + 37, 2.5);
-          if (hMm > 140) addCircle('DRILL_SYS32_5MM', hx, cadY + hMm - 37, 2.5);
+          const hx = 64 + s * 32;
+          drill('DRILL_SYS32_5MM', hx, W - 37, 2.5);
+          if (W > 140) drill('DRILL_SYS32_5MM', hx, 37, 2.5);
         }
-        // Ø8 mm dowel centers along bottom/top edges
-        addCircle('DRILL_DOWEL_8MM', p.xMm + 9, cadY + 32, 4);
-        addCircle('DRILL_DOWEL_8MM', p.xMm + 9, cadY + Math.max(64, hMm - 32), 4);
-        addCircle('DRILL_DOWEL_8MM', p.xMm + Math.max(30, wMm - 9), cadY + 32, 4);
-        addCircle('DRILL_DOWEL_8MM', p.xMm + Math.max(30, wMm - 9), cadY + Math.max(64, hMm - 32), 4);
-      } else if (suffix === 'P' || suffix === 'P2') {
-        // Euro hinge cups Ø35 mm (K=5 -> center 22.5 mm from hinge edge)
-        const cupY1 = cadY + Math.min(100, hMm * 0.25);
-        const cupY2 = cadY + Math.max(hMm - 100, hMm * 0.75);
-        addCircle('POCKET_HINGE_35MM', p.xMm + 22.5, cupY1, 17.5);
-        addCircle('POCKET_HINGE_35MM', p.xMm + 22.5, cupY2, 17.5);
+        // Ferrures des jonctions basse (fond) et haute (plateau), aux mêmes cotes que les gabarits 1:1
+        const joint = jointFastenerLayout(method, W);
+        for (const hx of [bottomInsetMm, L - topInsetMm]) {
+          for (const d of joint.dowelsMm) drill('DRILL_DOWEL_8MM', hx, W - d, DOWEL_SPEC.diameterMm / 2);
+          for (const d of joint.camsMm) drill('DRILL_CAM_BOLT_5MM', hx, W - d, CAM_SPEC.boltHoleDiameterMm / 2);
+          for (const d of joint.screwsMm) drill('DRILL_CONFIRMAT_7MM', hx, W - d, CONFIRMAT_SPEC.shankHoleDiameterMm / 2);
+        }
       } else if (suffix === 'H' || suffix === 'F') {
-        addRect('DADO_BACK_3X8', p.xMm + 5, cadY + hMm - 16, Math.max(40, wMm - 10), 4);
+        backGroove(5);
+      }
+      for (const cup of hingeCupCenters(p)) {
+        const c = toCad(cup);
+        addCircle('POCKET_HINGE_35MM', c.x, c.y, 17.5);
       }
 
       const bevelTag = p.bevelAngleDeg ? ` [Biais ${p.bevelAngleDeg}deg]` : '';
@@ -757,23 +805,22 @@ export function generateNestingGcode(boards: BoardLayout[], kerfMm: number): str
 
     // Pass 1: Drilling Ø5 mm System 32 & Ø35 mm hinge pockets
     for (const p of board.pieces) {
-      const { wMm, hMm } = getPlacedDimensions(p);
-      const cadY = board.boardWidthMm - p.yMm - hMm;
-      const suffix = p.code.split('-')[1] ?? '';
+      const suffix = p.code.split('-').pop() ?? '';
+      const cups = hingeCupCenters(p);
 
       if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') {
         out.push(`(Percage Sys32 sur ${p.uid})`);
-        const steps = Math.min(10, Math.max(2, Math.floor((wMm - 128) / 32)));
+        const steps = Math.min(10, Math.max(2, Math.floor((p.lengthMm - 128) / 32)));
         for (let s = 0; s < steps; s++) {
-          const hx = p.xMm + 64 + s * 32;
-          out.push(`G00 X${hx.toFixed(2)} Y${(cadY + 37).toFixed(2)}`);
+          const hole = toBoardPoint(p, 64 + s * 32, p.widthMm - 37);
+          out.push(`G00 X${hole.xMm.toFixed(2)} Y${(board.boardWidthMm - hole.yMm).toFixed(2)}`);
           out.push('G01 Z-12.000 F450');
           out.push('G00 Z5.000');
         }
-      } else if (suffix === 'P' || suffix === 'P2') {
-        out.push(`(Cuvette charniere Ø35 prof 12.5mm sur ${p.uid})`);
-        for (const hy of [cadY + Math.min(100, hMm * 0.25), cadY + Math.max(hMm - 100, hMm * 0.75)]) {
-          out.push(`G00 X${(p.xMm + 22.5).toFixed(2)} Y${hy.toFixed(2)}`);
+      } else if (cups.length > 0) {
+        out.push(`(Cuvettes charnieres D35 prof 12.5mm sur ${p.uid}, face interieure dessus)`);
+        for (const cup of cups) {
+          out.push(`G00 X${cup.xMm.toFixed(2)} Y${(board.boardWidthMm - cup.yMm).toFixed(2)}`);
           out.push('G01 Z-12.500 F300');
           out.push('G00 Z5.000');
         }
@@ -784,14 +831,11 @@ export function generateNestingGcode(boards: BoardLayout[], kerfMm: number): str
     const cutDepth = -(board.thicknessMm + 0.5);
     for (const p of board.pieces) {
       const { wMm, hMm } = getPlacedDimensions(p);
-      const cadY = board.boardWidthMm - p.yMm - hMm;
+      const contour = cutContour(p).map((pt) => `X${pt.xMm.toFixed(2)} Y${(board.boardWidthMm - pt.yMm).toFixed(2)}`);
       out.push(`(Contour ${p.uid} ${wMm}x${hMm})`);
-      out.push(`G00 X${p.xMm.toFixed(2)} Y${cadY.toFixed(2)}`);
+      out.push(`G00 ${contour[0]}`);
       out.push(`G01 Z${cutDepth.toFixed(2)} F600`);
-      out.push(`G01 X${(p.xMm + wMm).toFixed(2)} Y${cadY.toFixed(2)} F1800`);
-      out.push(`G01 X${(p.xMm + wMm).toFixed(2)} Y${(cadY + hMm).toFixed(2)}`);
-      out.push(`G01 X${p.xMm.toFixed(2)} Y${(cadY + hMm).toFixed(2)}`);
-      out.push(`G01 X${p.xMm.toFixed(2)} Y${cadY.toFixed(2)}`);
+      [...contour.slice(1), contour[0]].forEach((to, i) => out.push(`G01 ${to}${i === 0 ? ' F1800' : ''}`));
       out.push('G00 Z15.000');
     }
   }

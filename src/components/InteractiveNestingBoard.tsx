@@ -19,7 +19,10 @@ import {
   generateNestingSvg,
   getPlacedDimensions,
   isMaterialGrained,
+  nestingDxfLayers,
+  placedPieceOutline,
 } from '../core/nesting';
+import { resolveAssemblyMethod } from '../core/assembly';
 import type {
   BoardLayout,
   CutPiece,
@@ -74,6 +77,8 @@ export function InteractiveNestingBoard({
   offcutStock,
 }: InteractiveNestingBoardProps) {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  /** Pièce tenue par le pointeur : surlignée tout de suite, sélectionnée au relâchement (rien ne bouge sous le doigt). */
+  const [draggedUid, setDraggedUid] = useState<string | null>(null);
   const [snapMm, setSnapMm] = useState<number>(5);
   const [hoverBoardIndex, setHoverBoardIndex] = useState<number | null>(null);
 
@@ -83,6 +88,7 @@ export function InteractiveNestingBoard({
       computeInteractiveNesting(config, cutList, supplier, {
         grainLockByZone,
         overrides,
+        keepEmptyBoards: true,
       }),
     [boardsOverride, config, cutList, supplier, grainLockByZone, overrides],
   );
@@ -162,7 +168,9 @@ export function InteractiveNestingBoard({
 
     const handleWindowUp = () => {
       if (dragRef.current) {
+        setSelectedUid(dragRef.current.uid);
         dragRef.current = null;
+        setDraggedUid(null);
         setHoverBoardIndex(null);
       }
     };
@@ -178,19 +186,19 @@ export function InteractiveNestingBoard({
   }, [onChangeOverrides, readOnly]);
 
   const handleExportSvg = () => {
-    const svg = generateNestingSvg(boards, config.sawKerfMm);
+    const svg = generateNestingSvg(usedBoards, config.sawKerfMm);
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     triggerBlobDownload(blob, `calepinage-cnc-${config.totalWidthMm}mm.svg`);
   };
 
   const handleExportDxf = () => {
-    const dxf = generateNestingDxf(boards);
+    const dxf = generateNestingDxf(usedBoards, config);
     const blob = new Blob([dxf], { type: 'application/dxf;charset=utf-8' });
     triggerBlobDownload(blob, `calepinage-cnc-${config.totalWidthMm}mm.dxf`);
   };
 
   const handleExportGcode = () => {
-    const nc = generateNestingGcode(boards, config.sawKerfMm);
+    const nc = generateNestingGcode(usedBoards, config.sawKerfMm);
     const blob = new Blob([nc], { type: 'text/plain;charset=utf-8' });
     triggerBlobDownload(blob, `usinage-cnc-${config.totalWidthMm}mm.nc`);
   };
@@ -201,8 +209,10 @@ export function InteractiveNestingBoard({
     boardLengthMm: number,
     boardWidthMm: number,
   ) => {
-    setSelectedUid(piece.uid);
-    if (readOnly) return;
+    if (readOnly) {
+      setSelectedUid(piece.uid);
+      return;
+    }
     const svg = e.currentTarget.ownerSVGElement;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
@@ -210,6 +220,7 @@ export function InteractiveNestingBoard({
     const pointerXMm = ((e.clientX - rect.left) / Math.max(10, rect.width)) * boardLengthMm;
     const pointerYMm = ((e.clientY - rect.top) / Math.max(10, rect.height)) * boardWidthMm;
 
+    setDraggedUid(piece.uid);
     dragRef.current = {
       uid: piece.uid,
       stockKey: stockKeyOf(piece),
@@ -307,6 +318,9 @@ export function InteractiveNestingBoard({
   };
 
   const manualCount = Object.keys(overrides).length;
+  const usedBoards = boards.filter((b) => b.pieces.length > 0);
+  const purchasedCount = usedBoards.filter((b) => !b.fromStock).length;
+  const stockCount = usedBoards.length - purchasedCount;
   const purchasedBoards = boards.filter((b) => !b.fromStock);
   const stockBoards = boards.filter((b) => b.fromStock);
   const continuousGrain = config.continuousGrainFronts === true;
@@ -318,6 +332,7 @@ export function InteractiveNestingBoard({
     const zonesLabel = (board.zones ?? [board.zone]).map((z) => ZONE_LABELS[z]).join(' + ');
     const offcuts = board.offcuts ?? [];
     const isDropHighlight = hoverBoardIndex === board.boardIndex;
+    const isEmpty = board.pieces.length === 0;
     return (
       <div
         key={board.boardIndex}
@@ -336,7 +351,7 @@ export function InteractiveNestingBoard({
             <span className="ml-1.5 font-normal text-zinc-500 dark:text-zinc-400">{zonesLabel}</span>
           </span>
           <span className="font-mono text-zinc-600 dark:text-zinc-400 tabular-nums">
-            {board.boardLengthMm}×{board.boardWidthMm} mm · {pct}% utile
+            {board.boardLengthMm}×{board.boardWidthMm} mm · {isEmpty ? 'vide, non compté' : `${pct}% utile`}
           </span>
         </div>
 
@@ -391,7 +406,8 @@ export function InteractiveNestingBoard({
 
             {board.pieces.map((p) => {
               const { wMm, hMm } = getPlacedDimensions(p);
-              const isSel = p.uid === selectedUid;
+              const isSel = p.uid === (draggedUid ?? selectedUid);
+              const outline = placedPieceOutline(p);
               const bad = p.hasCollision || p.outOfBounds;
               const fill = bad ? '#fecaca' : isSel ? '#fde68a' : '#fef3c7';
               const stroke = bad ? '#dc2626' : isSel ? '#18181b' : '#92400e';
@@ -404,7 +420,7 @@ export function InteractiveNestingBoard({
                   onPointerDown={(e) => startDrag(e, p, board.boardLengthMm, board.boardWidthMm)}
                   className={readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}
                 >
-                  {p.cutShape === 'trapezoid' && p.slopeLeftMm && p.slopeRightMm && !p.rotated ? (
+                  {outline ? (
                     <>
                       <rect
                         x={p.xMm}
@@ -417,7 +433,7 @@ export function InteractiveNestingBoard({
                         strokeDasharray="10 8"
                       />
                       <polygon
-                        points={`${p.xMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm} ${p.xMm + wMm},${p.yMm + hMm - Math.min(hMm, p.slopeRightMm)} ${p.xMm},${p.yMm + hMm - Math.min(hMm, p.slopeLeftMm)}`}
+                        points={outline.map((pt) => `${pt.xMm},${pt.yMm}`).join(' ')}
                         fill={fill}
                         stroke={stroke}
                         strokeWidth={isSel ? 7 : 3}
@@ -469,11 +485,14 @@ export function InteractiveNestingBoard({
             })}
           </svg>
         </div>
-        {offcuts.length > 0 && (
-          <p className="text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
-            Chutes réutilisables : {offcuts.map((o) => `${o.lengthMm}×${o.widthMm}`).join(' · ')}
-          </p>
-        )}
+        {/* Toujours une ligne : les panneaux du dessous ne sautent pas pendant un glisser. */}
+        <p className="text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+          {isEmpty
+            ? 'Panneau vidé : retiré du devis et des exports.'
+            : offcuts.length > 0
+              ? `Chutes réutilisables : ${offcuts.map((o) => `${o.lengthMm}×${o.widthMm}`).join(' · ')}`
+              : 'Aucune chute réutilisable'}
+        </p>
       </div>
     );
   };
@@ -488,9 +507,9 @@ export function InteractiveNestingBoard({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-            Calepinage interactif CNC &amp; Scie à format ({purchasedBoards.length} panneau
-            {purchasedBoards.length > 1 ? 'x' : ''}
-            {stockBoards.length > 0 ? ` + ${stockBoards.length} chute${stockBoards.length > 1 ? 's' : ''} en stock` : ''})
+            Calepinage interactif CNC &amp; Scie à format ({purchasedCount} panneau
+            {purchasedCount > 1 ? 'x' : ''}
+            {stockCount > 0 ? ` + ${stockCount} chute${stockCount > 1 ? 's' : ''} en stock` : ''})
           </h3>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
             Coupes guillotine (scie à panneaux). Toutes les zones d’un même matériau et d’une même épaisseur partagent
@@ -514,11 +533,13 @@ export function InteractiveNestingBoard({
             </select>
           </label>
 
-          {manualCount > 0 && !readOnly && (
+          {!readOnly && (
             <button
               type="button"
+              disabled={manualCount === 0}
               onClick={() => onChangeOverrides(() => ({}))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+              data-testid="btn-auto-nest"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Auto-imbriquer ({manualCount})</span>
@@ -559,7 +580,10 @@ export function InteractiveNestingBoard({
 
       {/* DXF Machining Layers Legend */}
       <div className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 bg-zinc-50/80 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5">
-        Calques DXF inclus : BOARD_OUTLINE · CUT_PIECES · DADO_BACK_3X8 (rainure fond) · POCKET_HINGE_35MM (cuvettes Ø35) · DRILL_SYS32_5MM (Système 32) · DRILL_DOWEL_8MM (tourillons)
+        Calques DXF inclus :{' '}
+        {nestingDxfLayers(resolveAssemblyMethod(config))
+          .map((l) => (l.label ? `${l.name} (${l.label})` : l.name))
+          .join(' · ')}
       </div>
 
       {/* Delivery & Access Passage Check */}
@@ -670,18 +694,34 @@ export function InteractiveNestingBoard({
           <span>Flèches = {snapMm} mm · Maj+Flèches = 1 mm · R = pivoter 90°</span>
         </div>
 
-        {collisionCount > 0 && (
-          <div className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-md">
-            {collisionCount} chevauchement / dépassement détecté
-          </div>
-        )}
+        <div
+          role="status"
+          data-testid="nesting-collisions"
+          className={`text-xs font-semibold border px-2.5 py-1 rounded-md ${
+            collisionCount > 0
+              ? 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900'
+              : 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900'
+          }`}
+        >
+          {collisionCount > 0
+            ? `${collisionCount} pièce${collisionCount > 1 ? 's' : ''} en chevauchement ou hors panneau`
+            : 'Aucun chevauchement'}
+        </div>
       </div>
 
-      {/* Selected piece precision inspector */}
+      {/* Selected piece precision inspector : sa place est réservée, les panneaux ne descendent pas à la sélection. */}
+      {!selectedPiece && (
+        <div className="flex items-center gap-2 border border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 min-h-[3.125rem] text-xs text-zinc-500 dark:text-zinc-400">
+          <Move className="w-3.5 h-3.5 shrink-0" />
+          {readOnly
+            ? 'Cliquez sur une pièce pour voir ses cotes.'
+            : 'Cliquez sur une pièce pour la régler au millimètre, ou glissez-la directement.'}
+        </div>
+      )}
       {selectedPiece && (
         <div
           data-testid="nesting-piece-inspector"
-          className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-xs"
+          className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 min-h-[3.125rem] text-xs"
         >
           <div className="flex items-center gap-2">
             <Move className="w-3.5 h-3.5 text-zinc-500" />
@@ -788,7 +828,7 @@ export function InteractiveNestingBoard({
         </p>
       )}
 
-      {offcutStock && !readOnly && <OffcutStockPanel controller={offcutStock} boards={boards} />}
+      {offcutStock && !readOnly && <OffcutStockPanel controller={offcutStock} boards={usedBoards} />}
     </div>
   );
 }

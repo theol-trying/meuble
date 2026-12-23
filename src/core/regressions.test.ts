@@ -70,7 +70,7 @@ test('pièce plus grande que le panneau : signalée et jamais rognée au calepin
   const door = boards.flatMap((b) => b.pieces).find((p) => p.code === 'M2-P');
   assert.ok(door);
   assert.equal(door.outOfBounds, true);
-  assert.equal(door.widthMm, 894);
+  assert.equal(door.lengthMm, 894); // porte plus haute que large : fil vertical, hauteur dans la longueur
 });
 
 test('configuration par défaut : aucune pièce hors panneau', () => {

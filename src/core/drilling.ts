@@ -8,18 +8,11 @@ import {
   resolveAssemblyMethod,
   type JointLayout,
 } from './assembly.ts';
-import { getEffectiveModuleDims, hingesPerDoor } from './engine.ts';
+import { getEffectiveModuleDims } from './engine.ts';
+import { HINGE_CUP_AXIS_MM, hingeOffsetsMm } from './hinges.ts';
 import type { AssemblyMethod, FurnitureConfig } from './types.ts';
 import { escapeHtml } from './escape.ts';
 import { slidingTrackDepthMm } from './slidingDoors.ts';
-
-/** Positions des charnières : à 100 mm des bords, les autres réparties régulièrement. */
-function evenlySpacedHinges(doorHeightMm: number): number[] {
-  const n = hingesPerDoor(doorHeightMm);
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) out.push(Math.round(100 + (i * (doorHeightMm - 200)) / (n - 1)));
-  return out;
-}
 
 export interface DrillingHole {
   xMm: number;
@@ -132,14 +125,16 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
     if (hasEuroHinges) {
       const doorH = Math.max(120, dims.heightMm - 2 * gap);
       const yOffsets =
-        ft === 'abattant' || ft === 'coffre'
-          ? [100, Math.max(180, dims.widthMm - 100)]
-          : evenlySpacedHinges(doorH);
+        ft === 'coffre'
+          ? hingeOffsetsMm(dims.widthMm, 2)
+          : ft === 'abattant'
+            ? hingeOffsetsMm(Math.max(120, dims.widthMm - 2 * gap), 2)
+            : hingeOffsetsMm(doorH);
 
       for (const hy of yOffsets) {
         // K = 5 mm margin + 17.5 mm radius = 22.5 mm from door edge
         hingeCups.push({
-          xMm: 22.5,
+          xMm: HINGE_CUP_AXIS_MM,
           yMm: hy,
           diameterMm: 35,
           depthMm: 12.5,
@@ -147,8 +142,8 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
         });
         // Two screw holes at 9.5 mm inset & +/-24 mm
         hingeCups.push(
-          { xMm: 22.5 + 9.5, yMm: hy - 24, diameterMm: 4, depthMm: 10, label: 'Vis boîtier -24' },
-          { xMm: 22.5 + 9.5, yMm: hy + 24, diameterMm: 4, depthMm: 10, label: 'Vis boîtier +24' },
+          { xMm: HINGE_CUP_AXIS_MM + 9.5, yMm: hy - 24, diameterMm: 4, depthMm: 10, label: 'Vis boîtier -24' },
+          { xMm: HINGE_CUP_AXIS_MM + 9.5, yMm: hy + 24, diameterMm: 4, depthMm: 10, label: 'Vis boîtier +24' },
         );
         // Carcass mounting plate holes at 37 mm setback, +/-16 mm around hinge Y (32 mm pitch)
         hingePlateHoles.push(

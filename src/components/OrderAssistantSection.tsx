@@ -119,10 +119,12 @@ export function OrderAssistantSection({
           <div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">Colle à bois vinylique D3</div>
             <div className="font-mono font-bold text-sm text-zinc-950 dark:text-zinc-50 mt-0.5 tabular-nums">
-              {consumables.glueBottles250mlQty} × flacon 250 ml
+              {consumables.glueBottles250mlQty > 0 ? `${consumables.glueBottles250mlQty} × flacon 250 ml` : 'Aucune'}
             </div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
-              ~{consumables.glueMlNeeded} ml pour tourillons &amp; assemblages
+              {consumables.glueBottles250mlQty > 0
+                ? `~${consumables.glueMlNeeded} ml pour tourillons & assemblages`
+                : 'Caissons montés à sec (ferrures démontables)'}
             </div>
           </div>
 

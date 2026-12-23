@@ -62,14 +62,17 @@ const JOINERY_TABS: Record<AssemblyMethod, TemplateTab[]> = {
 export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionProps) {
   const plans = useMemo(() => computeModuleDrillingPlans(config), [config]);
   const [selectedModId, setSelectedModId] = useState<string>(() => plans[0]?.moduleId ?? '');
-  const [templateKind, setTemplateKind] = useState<DrillingTemplateKind>('hinge_35');
+  /** Gabarit choisi à la main ; null = le plus utile au compartiment affiché. */
+  const [templateKind, setTemplateKind] = useState<DrillingTemplateKind | null>(null);
   const [bookletMode, setBookletMode] = useState<boolean>(false);
 
   const activePlan = plans.find((p) => p.moduleId === selectedModId) ?? plans[0];
   const method = resolveAssemblyMethod(config);
   const tabs = [...TEMPLATE_TABS, ...JOINERY_TABS[method]];
-  // Un gabarit qui ne correspond plus au mode choisi retombe sur les charnières.
-  const activeKind: DrillingTemplateKind = tabs.some((t) => t.id === templateKind) ? templateKind : 'hinge_35';
+  const hasHinges = (activePlan?.hingeCups.length ?? 0) > 0;
+  // Sans choix valable : les charnières si le compartiment en a, sinon le gabarit d'assemblage du mode choisi.
+  const activeKind: DrillingTemplateKind =
+    tabs.find((t) => t.id === templateKind)?.id ?? (hasHinges ? 'hinge_35' : JOINERY_TABS[method][0].id);
 
   const activeThicknessMm =
     activeKind === 'hinge_35'
@@ -303,7 +306,7 @@ export function DrillingTemplatesSection({ config }: DrillingTemplatesSectionPro
                   ))}
                   {activeKind === 'hinge_35' && activePlan.hingeCups.length === 0 && (
                     <div className="px-3 py-3 text-zinc-500">
-                      Ce compartiment est une niche ou un bloc tiroirs sans charnière Ø35 mm — le gabarit ci-contre reste utilisable pour percer des façades standards.
+                      Ce compartiment n’a pas de charnière Ø35 mm (niche, tiroirs ou portes coulissantes) : le gabarit ci-contre ne sert que pour d’autres façades battantes.
                     </div>
                   )}
                 </div>

@@ -1,3 +1,5 @@
+import type { AssemblyMethod } from '../core/types';
+
 export type IkeaStepId = '01' | '02' | '03' | '04' | '05' | '05b' | '06';
 
 interface IkeaStepIllustrationProps {
@@ -8,6 +10,54 @@ interface IkeaStepIllustrationProps {
   hasHinges: boolean;
   hasLed: boolean;
   baseLabel: string;
+  assemblyMethod: AssemblyMethod;
+}
+
+/** Loupe de l'étape 1 : la ferrure du mode d'assemblage choisi, posée dans la coupe du panneau. */
+const STEP1_JOINERY: Record<AssemblyMethod, { alt: string; size: string; caption: string }> = {
+  tourillons: { alt: 'tourillons', size: 'Ø8×30 mm', caption: 'Ø3 mm avant-trous · colle D3' },
+  excentriques: { alt: 'excentriques', size: 'Boîtier Ø15', caption: 'Boîtiers Ø15 à 24 mm du chant · sans colle' },
+  vis_confirmat: { alt: 'vis confirmat', size: '7×50 mm', caption: 'Foret étagé Ø5 / Ø7 / Ø10 · sans colle' },
+};
+
+function Step1Fitting({ method }: { method: AssemblyMethod }) {
+  if (method === 'excentriques') {
+    return (
+      <>
+        {/* Boîtier vu de dessus, tige engagée par le chant */}
+        <circle cx="212" cy="50" r="10" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.6" />
+        <line x1="205" y1="50" x2="219" y2="50" stroke="#18181b" strokeWidth="1.6" />
+        <line x1="212" y1="43" x2="212" y2="57" stroke="#18181b" strokeWidth="1.6" />
+        <rect x="203" y="68" width="18" height="14" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.3" />
+        <line x1="180" y1="79" x2="203" y2="79" stroke="#18181b" strokeWidth="2.4" />
+      </>
+    );
+  }
+  if (method === 'vis_confirmat') {
+    return (
+      <>
+        {/* Vis à tête fraisée et gros filet */}
+        <polygon points="204,36 220,36 216,42 208,42" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.4" />
+        <rect x="209" y="42" width="6" height="18" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.4" />
+        {[46, 50, 54, 58].map((y) => (
+          <line key={y} x1="206" y1={y + 1.5} x2="218" y2={y - 1.5} stroke="#18181b" strokeWidth="1.1" />
+        ))}
+        <line x1="212" y1="62" x2="212" y2="75" stroke="#18181b" strokeWidth="1.6" />
+        <polyline points="208,71 212,76 216,71" fill="none" stroke="#18181b" strokeWidth="1.6" />
+      </>
+    );
+  }
+  return (
+    <>
+      {/* Dowel descending into hole */}
+      <rect x="206" y="39" width="12" height="22" rx="2" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.6" />
+      <line x1="209" y1="43" x2="209" y2="57" stroke="#18181b" strokeWidth="0.9" />
+      <line x1="215" y1="43" x2="215" y2="57" stroke="#18181b" strokeWidth="0.9" />
+      {/* Down arrow */}
+      <line x1="212" y1="62" x2="212" y2="75" stroke="#18181b" strokeWidth="1.6" />
+      <polyline points="208,71 212,76 216,71" fill="none" stroke="#18181b" strokeWidth="1.6" />
+    </>
+  );
 }
 
 export function IkeaStepIllustration({
@@ -18,6 +68,7 @@ export function IkeaStepIllustration({
   hasHinges,
   hasLed,
   baseLabel,
+  assemblyMethod,
 }: IkeaStepIllustrationProps) {
   if (step === '01') {
     return (
@@ -25,7 +76,7 @@ export function IkeaStepIllustration({
         viewBox="0 0 280 150"
         className="w-full h-36 bg-white border border-zinc-200 rounded-lg"
         role="img"
-        aria-label="Illustration IKEA étape 1 : contrôle des panneaux et tourillons"
+        aria-label={`Illustration IKEA étape 1 : contrôle des panneaux et ${STEP1_JOINERY[assemblyMethod].alt}`}
       >
         {/* Stack of boards with dimension ticks */}
         <polygon points="24,86 128,64 154,76 50,98" fill="#f4f4f5" stroke="#18181b" strokeWidth="1.7" />
@@ -35,23 +86,17 @@ export function IkeaStepIllustration({
           M1-J ×2
         </text>
         <line x1="58" y1="67" x2="70" y2="75" stroke="#18181b" strokeWidth="1.2" />
-        {/* Loupe zoom for Ø8mm dowel & drill bit */}
+        {/* Loupe sur la ferrure d'assemblage */}
         <circle cx="212" cy="72" r="46" fill="#fafafa" stroke="#18181b" strokeWidth="1.8" />
         <line x1="150" y1="78" x2="167" y2="75" stroke="#18181b" strokeWidth="1.3" strokeDasharray="3 2" />
         {/* Board edge cross section inside loupe */}
         <rect x="180" y="68" width="64" height="22" fill="#ffffff" stroke="#18181b" strokeWidth="1.6" />
-        {/* Dowel descending into hole */}
-        <rect x="206" y="39" width="12" height="22" rx="2" fill="#e4e4e7" stroke="#18181b" strokeWidth="1.6" />
-        <line x1="209" y1="43" x2="209" y2="57" stroke="#18181b" strokeWidth="0.9" />
-        <line x1="215" y1="43" x2="215" y2="57" stroke="#18181b" strokeWidth="0.9" />
-        {/* Down arrow */}
-        <line x1="212" y1="62" x2="212" y2="75" stroke="#18181b" strokeWidth="1.6" />
-        <polyline points="208,71 212,76 216,71" fill="none" stroke="#18181b" strokeWidth="1.6" />
-        <text x="192" y="106" fontSize="9" fontFamily="monospace" fontWeight="700" fill="#18181b">
-          Ø8×30 mm
+        <Step1Fitting method={assemblyMethod} />
+        <text x="212" y="106" textAnchor="middle" fontSize="9" fontFamily="monospace" fontWeight="700" fill="#18181b">
+          {STEP1_JOINERY[assemblyMethod].size}
         </text>
         <text x="24" y="136" fontSize="9" fontFamily="sans-serif" fontWeight="700" fill="#18181b">
-          Ø3 mm avant-trous · colle D3
+          {STEP1_JOINERY[assemblyMethod].caption}
         </text>
       </svg>
     );

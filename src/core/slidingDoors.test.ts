@@ -43,9 +43,11 @@ test('coulissantes : deux vantaux recouvrants, hauteur moins le jeu des rails', 
   const innerH = cfg.defaultHeightMm - 2 * cfg.visibleThicknessMm;
   assert.equal(leaves.qty, 2);
   assert.equal(leaves.zone, 'front');
-  assert.equal(leaves.lengthMm, Math.round((innerW + SLIDING_OVERLAP_MM) / 2));
-  assert.equal(leaves.widthMm, innerH - SLIDING_RAIL_CLEARANCE_MM);
-  assert.ok(2 * leaves.lengthMm - innerW >= 30 && 2 * leaves.lengthMm - innerW <= 40, 'recouvrement de 30 à 40 mm');
+  // Vantaux plus hauts que larges : fil vertical, la hauteur est la longueur de débit.
+  assert.equal(leaves.heightAlongLength, true);
+  assert.equal(leaves.widthMm, Math.round((innerW + SLIDING_OVERLAP_MM) / 2));
+  assert.equal(leaves.lengthMm, innerH - SLIDING_RAIL_CLEARANCE_MM);
+  assert.ok(2 * leaves.widthMm - innerW >= 30 && 2 * leaves.widthMm - innerW <= 40, 'recouvrement de 30 à 40 mm');
   // Pas de porte battante, joues pleine profondeur, tablettes derrière le double rail.
   assert.ok(!pieces.some((p) => p.code === 'M2-P' || p.code === 'M2-P2'));
   assert.equal(pieces.find((p) => p.code === 'M2-J')?.widthMm, cfg.defaultDepthMm);

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Fullscreen, Home, Layers, Maximize2, Minimize2, Play, RotateCcw, Smartphone, Square, Sun } from 'lucide-react';
-import { getEffectiveModuleDims, getModuleSlopeHeights } from '../core/engine';
+import { getEffectiveModuleDims, getModuleSlopeHeights, isDoorGrainVertical } from '../core/engine';
 import { SLIDING_OVERLAP_MM, SLIDING_RAIL_CLEARANCE_MM, slidingTrackDepthMm } from '../core/slidingDoors';
 import type { FloorStyle, FurnitureConfig, MaterialId, ModuleConfig, RoomContextConfig } from '../core/types';
 import { generateGlbBlob, generateUsdzBlob } from './exporters';
@@ -130,7 +130,8 @@ export function FurnitureScene({
   const [openModules, setOpenModules] = useState<Record<string, boolean>>({});
   const [demoCycle, setDemoCycle] = useState<boolean>(false);
   const [explodedRatio, setExplodedRatio] = useState<number>(0);
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+  // Sur téléphone, la barre dépliée couvre le bas du meuble : repliée au départ, un appui l'ouvre.
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(() => window.innerWidth < 640);
   const [webglLost, setWebglLost] = useState<boolean>(false);
   const [hoverHint, setHoverHint] = useState<string | null>(null);
 
@@ -520,6 +521,7 @@ export function FurnitureScene({
       rightH: number,
       d: number,
       baseMat: THREE.Material,
+      verticalGrain = false,
     ): THREE.Mesh {
       const shape2d = new THREE.Shape();
       shape2d.moveTo(-w / 2, 0);
@@ -534,7 +536,9 @@ export function FurnitureScene({
       const uv = geo.attributes.uv as THREE.BufferAttribute;
       if (pos && uv) {
         for (let i = 0; i < uv.count; i++) {
-          uv.setXY(i, (pos.getX(i) + w / 2) / TEXTURE_TILE_METERS, pos.getY(i) / TEXTURE_TILE_METERS);
+          const across = (pos.getX(i) + w / 2) / TEXTURE_TILE_METERS;
+          const up = pos.getY(i) / TEXTURE_TILE_METERS;
+          uv.setXY(i, verticalGrain ? up : across, verticalGrain ? across : up);
         }
         uv.needsUpdate = true;
       }
@@ -1308,7 +1312,7 @@ export function FurnitureScene({
               const dLeftH = Math.max(0.12, leftH - 2 * gap);
               const dRightH = Math.max(0.12, rightH - 2 * gap);
               const door = new THREE.Group();
-              const slab = makeSlopedQuadBox(doorW, dLeftH, dRightH, tFront, frontMat);
+              const slab = makeSlopedQuadBox(doorW, dLeftH, dRightH, tFront, frontMat, isDoorGrainVertical(doorW, Math.max(dLeftH, dRightH)));
               slab.position.set(0, -h / 2 + gap, 0);
               door.add(slab);
               door.position.set(-hingeX, 0, 0);
@@ -1328,7 +1332,7 @@ export function FurnitureScene({
               door.add(hingeGrp);
               pivot.add(door);
             } else {
-              const door = buildDoorFrontGroup(mod, doorW, doorH, tFront, frontMat, true);
+              const door = buildDoorFrontGroup(mod, doorW, doorH, tFront, frontMat, isDoorGrainVertical(doorW, doorH));
               door.position.set(-hingeX, 0, 0);
               if (!isLeft) {
                 door.children.forEach((ch) => {
@@ -1367,7 +1371,7 @@ export function FurnitureScene({
               const lLeftH = Math.max(0.12, leftH - 2 * gap);
               const lMidH = Math.max(0.12, midSlopeH - 2 * gap);
               const leftDoor = new THREE.Group();
-              const slab = makeSlopedQuadBox(leafW, lLeftH, lMidH, tFront, frontMat);
+              const slab = makeSlopedQuadBox(leafW, lLeftH, lMidH, tFront, frontMat, isDoorGrainVertical(leafW, Math.max(leftH, rightH)));
               slab.position.set(0, -h / 2 + gap, 0);
               leftDoor.add(slab);
               leftDoor.position.set(leafW / 2, 0, 0);
@@ -1377,7 +1381,7 @@ export function FurnitureScene({
               leftDoor.add(hingeGrp);
               leftPivot.add(leftDoor);
             } else {
-              const leftDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, true);
+              const leftDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, isDoorGrainVertical(leafW, doorH));
               leftDoor.position.set(leafW / 2, 0, 0);
               addEuroHinges(leftDoor, modGroup, 'left', leafW, doorH, tFront, -innerW / 2, frontZ);
               leftPivot.add(leftDoor);
@@ -1390,7 +1394,7 @@ export function FurnitureScene({
               const rMidH = Math.max(0.12, midSlopeH - 2 * gap);
               const rRightH = Math.max(0.12, rightH - 2 * gap);
               const rightDoor = new THREE.Group();
-              const slab = makeSlopedQuadBox(leafW, rMidH, rRightH, tFront, frontMat);
+              const slab = makeSlopedQuadBox(leafW, rMidH, rRightH, tFront, frontMat, isDoorGrainVertical(leafW, Math.max(leftH, rightH)));
               slab.position.set(0, -h / 2 + gap, 0);
               rightDoor.add(slab);
               rightDoor.position.set(-leafW / 2, 0, 0);
@@ -1400,7 +1404,7 @@ export function FurnitureScene({
               rightDoor.add(hingeGrp);
               rightPivot.add(rightDoor);
             } else {
-              const rightDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, true);
+              const rightDoor = buildDoorFrontGroup(mod, leafW, doorH, tFront, frontMat, isDoorGrainVertical(leafW, doorH));
               rightDoor.position.set(-leafW / 2, 0, 0);
               rightDoor.children.forEach((ch) => {
                 if (ch.position.x > leafW * 0.2) ch.position.x = -ch.position.x;
@@ -1526,7 +1530,7 @@ export function FurnitureScene({
             // Poignées cuvettes encastrées près du chant extérieur (pas de poignée en saillie).
             const flushMod: ModuleConfig = { ...mod, exterior: { ...mod.exterior, handleStyle: 'push_open' } };
             const makeLeaf = (pullSide: -1 | 1) => {
-              const leaf = buildDoorFrontGroup(flushMod, leafW, leafH, tFront, frontMat, true);
+              const leaf = buildDoorFrontGroup(flushMod, leafW, leafH, tFront, frontMat, isDoorGrainVertical(leafW, leafH));
               const pull = makeBox(0.022, 0.12, 0.004, blackSteelMat, false);
               pull.position.set(pullSide * (leafW / 2 - 0.04), 0, tFront / 2 + 0.001);
               leaf.add(pull);

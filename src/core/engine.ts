@@ -7,6 +7,7 @@ import {
   type JoineryCount,
 } from './assembly.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
+import { hingesPerDoor } from './hinges.ts';
 import { boardZoneShares, computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
 import {
   DEFAULT_SLIDING_DOOR_KIT_EUR,
@@ -200,11 +201,11 @@ export function moduleCarcassDepthMm(mod: ModuleConfig, config: FurnitureConfig,
 }
 
 /** Nombre de charnières par porte selon sa hauteur (règle des fabricants : une tous les 50 à 60 cm). */
-export function hingesPerDoor(doorHeightMm: number): number {
-  if (doorHeightMm <= 1000) return 2;
-  if (doorHeightMm <= 1600) return 3;
-  if (doorHeightMm <= 2200) return 4;
-  return 5;
+export { hingesPerDoor };
+
+/** Le fil d'une porte ou d'un vantail suit son grand côté : vertical, sauf sur une porte plus large que haute. */
+export function isDoorGrainVertical(doorWidthMm: number, doorHeightMm: number): boolean {
+  return doorHeightMm >= doorWidthMm;
 }
 
 export const STANDARD_SLIDE_LENGTHS_MM = [250, 300, 350, 400, 450, 500, 550, 600, 650] as const;
@@ -876,20 +877,28 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     }
 
     // 6. Fronts (Doors / Drawers / Flap)
+    // Sens du fil = longueur de débit : le grand côté sur les portes et les vantaux (comme dans la vue 3D),
+    // horizontal sur les abattants et les façades de tiroirs.
     if (mod.exterior.frontType === 'porte_gauche' || mod.exterior.frontType === 'porte_droite' || mod.exterior.frontType === 'abattant') {
+      const isFlap = mod.exterior.frontType === 'abattant';
+      const doorW = Math.max(120, dims.widthMm - 2 * gap);
+      const doorH = Math.max(120, effectiveMaxH - 2 * gap);
+      const upright = !isFlap && isDoorGrainVertical(doorW, doorH);
       pieces.push({
         code: `${prefix}-P`,
         moduleId: mod.id,
         moduleName: mod.name,
-        partName: mod.exterior.frontType === 'abattant' ? 'Façade abattant' : 'Porte battante simple',
+        partName: isFlap ? 'Façade abattant' : 'Porte battante simple',
         zone: 'front',
         materialId: config.frontMaterialId,
         materialName: frontName,
         qty: 1,
-        lengthMm: Math.max(120, dims.widthMm - 2 * gap),
-        widthMm: Math.max(120, effectiveMaxH - 2 * gap),
+        lengthMm: upright ? doorH : doorW,
+        widthMm: upright ? doorW : doorH,
         thicknessMm: tFront,
-        edgeBandingMeters: perimeterM(Math.max(120, dims.widthMm - 2 * gap), Math.max(120, effectiveMaxH - 2 * gap)),
+        heightAlongLength: upright,
+        hingeSide: isFlap ? 'bottom' : mod.exterior.frontType === 'porte_droite' ? 'right' : 'left',
+        edgeBandingMeters: perimeterM(doorW, doorH),
         edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         bevelAngleDeg: slope.bevelAngleDeg || undefined,
         cutShape: slope.isSloped ? 'trapezoid' : 'rect',
@@ -899,6 +908,8 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
       });
     } else if (mod.exterior.frontType === 'double_porte') {
       const leafW = Math.max(120, Math.floor((dims.widthMm - 3 * gap) / 2));
+      const leafH = Math.max(120, effectiveMaxH - 2 * gap);
+      const upright = isDoorGrainVertical(leafW, leafH);
       pieces.push({
         code: `${prefix}-P2`,
         moduleId: mod.id,
@@ -908,10 +919,12 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialId: config.frontMaterialId,
         materialName: frontName,
         qty: 2,
-        lengthMm: leafW,
-        widthMm: Math.max(120, effectiveMaxH - 2 * gap),
+        lengthMm: upright ? leafH : leafW,
+        widthMm: upright ? leafW : leafH,
         thicknessMm: tFront,
-        edgeBandingMeters: perimeterM(leafW, Math.max(120, effectiveMaxH - 2 * gap), 2),
+        heightAlongLength: upright,
+        hingeSide: 'left',
+        edgeBandingMeters: perimeterM(leafW, leafH, 2),
         edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         bevelAngleDeg: slope.bevelAngleDeg || undefined,
         cutShape: slope.isSloped ? 'trapezoid' : 'rect',
@@ -944,6 +957,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
     if (mod.exterior.frontType === 'coulissantes') {
       // Vantaux droits entre les joues, calés sur la hauteur intérieure la plus basse.
       const leaf = slidingLeafSizeMm(innerW, innerH);
+      const upright = isDoorGrainVertical(leaf.widthMm, leaf.heightMm);
       pieces.push({
         code: `${prefix}-${SLIDING_LEAF_CODE}`,
         moduleId: mod.id,
@@ -953,9 +967,10 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialId: config.frontMaterialId,
         materialName: frontName,
         qty: 2,
-        lengthMm: leaf.widthMm,
-        widthMm: leaf.heightMm,
+        lengthMm: upright ? leaf.heightMm : leaf.widthMm,
+        widthMm: upright ? leaf.widthMm : leaf.heightMm,
         thicknessMm: tFront,
+        heightAlongLength: upright,
         edgeBandingMeters: perimeterM(leaf.widthMm, leaf.heightMm, 2),
         edgeSides: { top: edgeMult > 0, bottom: edgeMult > 0, left: edgeMult > 0, right: edgeMult > 0 },
         note: `Style ${mod.exterior.doorStyle} · double rail ${slidingTrackDepthMm(tFront)} mm · recouvrement ${SLIDING_OVERLAP_MM} mm · poignées cuvettes`,
@@ -1327,12 +1342,16 @@ export function computeConsumablesBom(
   const edgeBandingMeters = Math.round(cutList.reduce((acc, p) => acc + p.edgeBandingMeters, 0) * 10) / 10;
   const edgeRolls10mQty = edgeBandingMeters > 0 ? Math.ceil(edgeBandingMeters / 10) : 0;
 
-  // PVA D3 wood glue: ~18 ml per module + 4 ml per shelf/divider + 3 ml per dowel joint
-  const glueMlNeeded = Math.round(
-    config.modules.length * 18 +
-      config.modules.reduce((acc, m) => acc + (m.interior.verticalDividers + m.interior.shelvesCount) * 4, 0),
-  );
-  const glueBottles250mlQty = Math.max(1, Math.ceil(glueMlNeeded / 250));
+  // Colle vinylique D3 : ~18 ml par caisson + 4 ml par tablette ou séparateur. Seuls les tourillons se collent :
+  // les excentriques et les vis confirmat s'assemblent à sec (caissons démontables).
+  const glueMlNeeded =
+    resolveAssemblyMethod(config) === 'tourillons'
+      ? Math.round(
+          config.modules.length * 18 +
+            config.modules.reduce((acc, m) => acc + (m.interior.verticalDividers + m.interior.shelvesCount) * 4, 0),
+        )
+      : 0;
+  const glueBottles250mlQty = Math.ceil(glueMlNeeded / 250);
 
   const sandpaperSheetsQty = Math.max(3, Math.ceil(finishSurfaceM2 * 0.9) + config.modules.length);
 
@@ -1439,7 +1458,7 @@ export function computeHardwareBom(
     'Mètre ruban + crayon menuisier + équerre à 90°',
     ...joineryTools(assemblyMethod),
     'Serre-joints (×2 min.) pour maintien d’équerrage',
-    'Colle à bois vinylique D3 + chiffon humide',
+    ...(resolveAssemblyMethod(config) === 'tourillons' ? ['Colle à bois vinylique D3 + chiffon humide'] : []),
     'Niveau à bulle',
   ];
   if (hingeCount > 0) {

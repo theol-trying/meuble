@@ -522,6 +522,7 @@ export function CutlistAndNoticeSection({
                   </div>
 
                   <IkeaStepIllustration
+                    assemblyMethod={resolveAssemblyMethod(config)}
                     step={step.num}
                     modulesCount={config.modules.length}
                     hasStruts={hasStruts}

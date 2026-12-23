@@ -170,7 +170,7 @@ export function buildGroupedOrder(
   const entries = projects.map((project, index) => {
     const prefix = projectPrefix(index);
     const variant = project.variantLabel.trim();
-    const label = variant ? `${project.name} (${variant})` : project.name;
+    const label = variant ? `${project.name} · ${variant}` : project.name;
     const config: FurnitureConfig = { ...project.config, sawKerfMm: kerfMm };
     const pieces: GroupedCutPiece[] = buildCutList(config).map((piece) => {
       let code = `${prefix}-${piece.code}`;
