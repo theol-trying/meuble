@@ -363,13 +363,14 @@ test('specialized dressing and laundry options add wardrobe rod, trouser rack, a
   assert.equal(bom.trouserRacksCount, 1);
 });
 
-test('generateNestingDxf emits 7 machining layers and generateNestingGcode builds valid GRBL .nc toolpaths', () => {
+test('generateNestingDxf emits its machining layers and generateNestingGcode builds valid GRBL .nc toolpaths', () => {
   const cfg = createDefaultConfig();
   const cutList = buildCutList(cfg);
   const boards = computeInteractiveNesting(cfg, cutList);
 
   const dxf = generateNestingDxf(boards);
-  assert.ok(dxf.includes('DADO_BACK_3X8'));
+  // Le fond est cloué par l'arrière : aucune rainure à usiner.
+  assert.ok(!dxf.includes('DADO'));
   assert.ok(dxf.includes('POCKET_HINGE_35MM'));
   assert.ok(dxf.includes('DRILL_SYS32_5MM'));
   assert.ok(dxf.includes('DRILL_DOWEL_8MM'));

@@ -1,5 +1,7 @@
 import {
   cheekMachining,
+  dividerJointLengthMm,
+  isSlopedTopDrillable,
   joineryBomItems,
   joineryFittingsEur,
   joineryTools,
@@ -8,7 +10,7 @@ import {
   type JoineryCount,
 } from './assembly.ts';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
-import { hingesPerDoor } from './hinges.ts';
+import { hingeOffsetsMm, hingesPerDoor } from './hinges.ts';
 import { boardZoneShares, computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
 import { splitCutListByStock } from './offcuts.ts';
 import {
@@ -262,6 +264,28 @@ export function moduleSlidingTrackMm(mod: ModuleConfig, config: FurnitureConfig)
   return mod.exterior.frontType === 'coulissantes' ? slidingTrackDepthMm(config.frontThicknessMm) : 0;
 }
 
+/** Profondeur prise à l'avant du caisson : double rail, ou façade d'un coffre posée entre les joues. */
+export function moduleFrontInsetMm(mod: ModuleConfig, config: FurnitureConfig): number {
+  return isLidChest(mod, config) ? config.frontThicknessMm : moduleSlidingTrackMm(mod, config);
+}
+
+/** Pente du plateau (0 hors sous-pente). */
+export function moduleTopSlopeDeg(mod: ModuleConfig, config: FurnitureConfig): number {
+  return getModuleSlopeHeights(mod, config, getEffectiveModuleDims(mod, config).heightMm).bevelAngleDeg;
+}
+
+/** Plateau trop incliné pour une jonction percée : tracé et vissé à travers les joues au montage. */
+export function isTopScrewedOnSite(mod: ModuleConfig, config: FurnitureConfig): boolean {
+  return !isSlopedTopDrillable(moduleTopSlopeDeg(mod, config), config.visibleThicknessMm);
+}
+
+/** Hauteurs des trous d'embase des charnières de porte, depuis le bas de la joue. */
+export function moduleHingePlateYsMm(mod: ModuleConfig, config: FurnitureConfig): number[] {
+  return moduleDoorHingeEdgesMm(mod, config).flatMap((edge) =>
+    hingeOffsetsMm(edge).flatMap((o) => [o + config.gapMm - 16, o + config.gapMm + 16]),
+  );
+}
+
 /** Ferrures d'assemblage d'un module (tourillons, excentriques ou vis confirmat), selon le mode choisi. */
 export function countModuleJoinery(mod: ModuleConfig, config: FurnitureConfig): JoineryCount {
   const dims = getEffectiveModuleDims(mod, config);
@@ -269,7 +293,7 @@ export function countModuleJoinery(mod: ModuleConfig, config: FurnitureConfig): 
     resolveAssemblyMethod(config),
     moduleCarcassDepthMm(mod, config, dims.depthMm),
     mod.interior.verticalDividers,
-    { hasTop: !isLidChest(mod, config), trackMm: moduleSlidingTrackMm(mod, config) },
+    { hasTop: !isLidChest(mod, config) && !isTopScrewedOnSite(mod, config), frontInsetMm: moduleFrontInsetMm(mod, config) },
   );
 }
 
@@ -819,6 +843,8 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         bottomMm: tHid,
         topMm: topT,
         trackMm: moduleSlidingTrackMm(mod, config),
+        bevelAngleDeg: slope.bevelAngleDeg,
+        avoidYsMm: moduleHingePlateYsMm(mod, config),
       });
     // Tablettes et séparateurs s'arrêtent derrière le double rail des portes coulissantes.
     const interiorD = frontD - moduleSlidingTrackMm(mod, config);
@@ -1002,7 +1028,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         cutShape: slope.isSloped ? 'trapezoid' : 'rect',
         slopeLeftMm: slope.isSloped ? slope.leftHeightMm - 10 : undefined,
         slopeRightMm: slope.isSloped ? slope.rightHeightMm - 10 : undefined,
-        note: `${slope.isSloped ? `Découpe trapèze ${slope.leftHeightMm}→${slope.rightHeightMm} mm (${slope.bevelAngleDeg}°) · ` : ''}${mod.constraints.cableAccess ? 'Avec perçage passe-câble Ø60 mm' : 'Cloué / rainuré'}${plumbingLabel}`,
+        note: `${slope.isSloped ? `Découpe trapèze ${slope.leftHeightMm}→${slope.rightHeightMm} mm (${slope.bevelAngleDeg}°) · ` : ''}${mod.constraints.cableAccess ? 'Avec perçage passe-câble Ø60 mm' : 'Cloué à l’arrière'}${plumbingLabel}`,
       });
     }
 
@@ -1165,7 +1191,7 @@ export function buildCutList(config: FurnitureConfig): CutPiece[] {
         materialName: hidName,
         qty: run.qty,
         lengthMm: run.lengthMm,
-        widthMm: Math.max(120, interiorD - 25),
+        widthMm: dividerJointLengthMm(frontD, moduleFrontInsetMm(mod, config)),
         thicknessMm: tHid,
         edgeBandingMeters: edgeMult * run.qty * (run.lengthMm / 1000),
         ...(slope.isSloped ? { bevelAngleDeg: slope.bevelAngleDeg, cutShape: 'mitre' as const } : {}),
@@ -1580,8 +1606,11 @@ export function computeHardwareBom(
   let wallCleatRailsCount = 0;
   let antiTipBracketsCount = 0;
   const slideLengths = new Set<number>();
+  let slopedTopScrewsQty = 0;
 
   for (const mod of config.modules) {
+    // Plateau rampant vissé au montage : 3 vis par joue, 2 par séparateur.
+    if (isTopScrewedOnSite(mod, config)) slopedTopScrewsQty += 6 + 2 * mod.interior.verticalDividers;
     const bays = mod.interior.verticalDividers + 1;
     woodScrews4x35Qty += mod.interior.verticalDividers * 6;
     const joinery = countModuleJoinery(mod, config);
@@ -1650,6 +1679,9 @@ export function computeHardwareBom(
     ...joineryBomItems(assemblyMethod, { dowels: dowels8x30Qty, cams: camLocksQty, screws: confirmatScrewsQty }),
   ];
 
+  if (slopedTopScrewsQty > 0) {
+    items.push({ id: 'slope_screws', label: 'Vis bois pour plateau rampant', spec: '5 × 60 mm, posées au montage', qty: slopedTopScrewsQty, unit: 'pcs' });
+  }
   if (interModuleBoltsQty > 0) {
     items.push({ id: 'inter', label: 'Vis d’assemblage inter-caissons', spec: 'Douille M6 + vis 30 mm', qty: interModuleBoltsQty, unit: 'pcs' });
   }

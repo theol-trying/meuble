@@ -16,7 +16,9 @@ import {
   moduleCarcassDepthMm,
   moduleCheekHeightsMm,
   moduleDoorHingeEdgesMm,
+  moduleHingePlateYsMm,
   moduleSlidingTrackMm,
+  moduleTopSlopeDeg,
 } from './engine.ts';
 import { HINGE_CUP_AXIS_MM, hingeOffsetsMm } from './hinges.ts';
 import type { AssemblyMethod, FurnitureConfig } from './types.ts';
@@ -61,6 +63,10 @@ export interface ModuleDrillingPlan {
   cheekHeightsMm: { left: number; right: number };
   /** Faux pour un coffre à couvercle : pas de plateau, donc aucun perçage en haut des joues. */
   hasTop: boolean;
+  /** Axe de la jonction du plateau sur chaque joue, depuis le bas ; null s'il n'y a rien à percer en haut. */
+  topJointYsMm: { left: number; right: number } | null;
+  /** Pente du plateau, en degrés (0 hors sous-pente). */
+  topSlopeDeg: number;
   /** Rangées de taquets depuis le chant avant (la rangée avant recule derrière un double rail). */
   shelfRowsMm: { front: number; rear: number };
   /** Hauteurs des taquets depuis le bas de la joue. */
@@ -88,6 +94,8 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
         bottomMm: tHid,
         topMm: hasTop ? tVis : 0,
         trackMm: moduleSlidingTrackMm(mod, config),
+        bevelAngleDeg: moduleTopSlopeDeg(mod, config),
+        avoidYsMm: moduleHingePlateYsMm(mod, config),
       });
     const left = cheek(cheeks.leftMm);
     const right = cheek(cheeks.rightMm);
@@ -105,13 +113,15 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
     // Sous un rampant, les deux joues n'ont pas la même hauteur : une cote haute par joue.
     const jointLayout = jointFastenerLayout(method, carcassD);
     const yBottom = left.jointYsMm[0];
-    const topRows: Array<{ yMm: number; name: string }> = !hasTop
+    // Rien en haut d'un coffre, ni sous un plateau trop incliné (vissé au montage).
+    const topJointYsMm = left.jointYsMm.length > 1 ? { left: left.jointYsMm[1], right: right.jointYsMm[1] } : null;
+    const topRows: Array<{ yMm: number; name: string }> = !topJointYsMm
       ? []
       : cheeks.leftMm === cheeks.rightMm
-        ? [{ yMm: left.jointYsMm[1], name: 'haut' }]
+        ? [{ yMm: topJointYsMm.left, name: 'haut' }]
         : [
-            { yMm: left.jointYsMm[1], name: 'haut (joue gauche)' },
-            { yMm: right.jointYsMm[1], name: 'haut (joue droite)' },
+            { yMm: topJointYsMm.left, name: 'haut (joue gauche)' },
+            { yMm: topJointYsMm.right, name: 'haut (joue droite)' },
           ];
     const cheekRows = [{ yMm: yBottom, name: 'bas' }, ...topRows];
     const dowelHoles: DrillingHole[] = [];
@@ -129,10 +139,10 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
     }
 
     const joineryHoles: DrillingHole[] = [];
-    /** Pièces posées entre les joues : le fond, et le plateau sauf sur un coffre. */
+    /** Pièces posées entre les joues et percées : le fond, et le plateau s'il a une jonction. */
     const spans = [
       { name: 'Fond', edge: 'Chant du fond', t: tHid },
-      ...(hasTop ? [{ name: 'Plateau', edge: 'Chant du plateau', t: tVis }] : []),
+      ...(topJointYsMm ? [{ name: 'Plateau', edge: 'Chant du plateau', t: tVis }] : []),
     ];
     if (method === 'excentriques') {
       // Joue : tiges (Y le long de la joue) ; plateau et fond : boîtiers à B du chant (Y = B) et passages dans le chant.
@@ -220,6 +230,8 @@ export function computeModuleDrillingPlans(config: FurnitureConfig): ModuleDrill
       hingePlatePart: isLid ? 'TRAVERSE ARRIERE' : isFlap ? 'FOND' : 'JOUE',
       cheekHeightsMm: { left: cheeks.leftMm, right: cheeks.rightMm },
       hasTop,
+      topJointYsMm,
+      topSlopeDeg: moduleTopSlopeDeg(mod, config),
       shelfRowsMm: { front: frontRowX, rear: rearRowX },
       shelfYsMm: left.shelfYsMm,
     };
@@ -243,7 +255,15 @@ const frNum = (n: number) => String(n).replace('.', ',');
 const shelfRowsNote = (plan: ModuleDrillingPlan) =>
   plan.shelfYsMm.length === 0
     ? 'Joue trop basse pour une rangée de taquets.'
-    : `Rangée avant X=${plan.shelfRowsMm.front} mm, arrière X=${plan.shelfRowsMm.rear} mm, tous les 32 mm de Y=${plan.shelfYsMm[0]} à Y=${plan.shelfYsMm[plan.shelfYsMm.length - 1]} mm`;
+    : `Rangée avant X=${plan.shelfRowsMm.front} mm, arrière X=${plan.shelfRowsMm.rear} mm, tous les 32 mm de Y=${plan.shelfYsMm[0]} à Y=${plan.shelfYsMm[plan.shelfYsMm.length - 1]} mm${plan.shelfYsMm.some((y, i) => i > 0 && y - plan.shelfYsMm[i - 1] > 32) ? ', sauf au droit des embases' : ''}`;
+
+/** Ce qu'il faut faire en haut de la joue quand aucune jonction n'y est percée ; null sinon. */
+export function topJointNote(plan: Pick<ModuleDrillingPlan, 'hasTop' | 'topJointYsMm' | 'topSlopeDeg'>): string | null {
+  if (plan.topJointYsMm) return null;
+  return plan.hasTop
+    ? `Plateau rampant (${frNum(plan.topSlopeDeg)}°) : ne pas percer sa jonction, le tracer et le visser au montage`
+    : 'Coffre sans plateau : aucun perçage de jonction en haut';
+}
 
 /**
  * Bande de joue à l'échelle 1:1, chant avant à gauche et haut du meuble en haut : elle couvre les hauteurs
@@ -251,7 +271,7 @@ const shelfRowsNote = (plan: ModuleDrillingPlan) =>
  */
 function cheekStrip(
   plan: ModuleDrillingPlan,
-  o: { ox: number; oy: number; widthMm: number; heightMm: number; baseMm: number; joints: boolean; cheekMm?: number },
+  o: { ox: number; oy: number; widthMm: number; heightMm: number; baseMm: number; joints: boolean; topJointMm?: number },
 ): string[] {
   const out: string[] = [];
   const yOf = (y: number) => o.oy + o.heightMm - (y - o.baseMm);
@@ -269,8 +289,7 @@ function cheekStrip(
   }
   if (!o.joints) return out;
 
-  const cheekMm = o.cheekMm ?? plan.cheekHeightsMm.left;
-  const rows = [plan.bottomThicknessMm / 2, ...(plan.hasTop ? [cheekMm - plan.topThicknessMm / 2] : [])];
+  const rows = [plan.bottomThicknessMm / 2, ...(o.topJointMm === undefined ? [] : [o.topJointMm])];
   const isCam = plan.assemblyMethod === 'excentriques';
   for (const y of rows.filter((v) => visible(v, 5))) {
     const hy = yOf(y);
@@ -412,8 +431,8 @@ export function generate1To1DrillingSvg(
       items.push(`<text x="${cx + 11}" y="${cy + 3}" font-family="monospace" font-size="2.6" fill="#18181b">prof. ${frNum(camHousingDepthMm(tTop))} mm (plateau ${tTop}) / ${frNum(camHousingDepthMm(tBottom))} mm (fond ${tBottom})</text>`);
     });
     for (const x of dowels) {
-      items.push(`<rect x="${ox + x - 4}" y="${py}" width="8" height="15" fill="none" stroke="#18181b" stroke-width="0.35" stroke-dasharray="1 1" />`);
-      items.push(`<text x="${ox + x + 6}" y="${py + 10}" font-family="monospace" font-size="2.6" fill="#18181b">Tourillon Ø8 (chant)</text>`);
+      items.push(`<rect x="${ox + x - 4}" y="${py}" width="8" height="${DOWEL_SPEC.edgeDepthMm}" fill="none" stroke="#18181b" stroke-width="0.35" stroke-dasharray="1 1" />`);
+      items.push(`<text x="${ox + x + 6}" y="${py + 10}" font-family="monospace" font-size="2.6" fill="#18181b">Tourillon Ø8 (chant, prof. ${DOWEL_SPEC.edgeDepthMm} mm)</text>`);
     }
     items.push(`<text x="${ox + 4}" y="${py + 50}" font-family="monospace" font-size="2.8" fill="#1d4ed8">Pointilles bleus : passage Ø8 dans le chant, a mi-epaisseur, prof. ${CAM_SPEC.edgeBoreDepthMm} mm</text>`);
 
@@ -439,7 +458,7 @@ export function generate1To1DrillingSvg(
     const ty = jy + 54;
     const lines = [
       `Jonction de ${plan.carcassDepthMm} mm, positions depuis le chant avant :`,
-      `excentriques X = ${plan.jointLayout.camsMm.join(' · ')} mm${plan.jointLayout.dowelsMm.length > 0 ? ` ; tourillons X = ${plan.jointLayout.dowelsMm.join(' · ')} mm` : ''}`,
+      `excentriques X = ${plan.jointLayout.camsMm.join(' · ')} mm${plan.jointLayout.dowelsMm.length > 0 ? ` ; tourillons X = ${plan.jointLayout.dowelsMm.join(' · ')} mm (${DOWEL_SPEC.edgeDepthMm} mm dans le chant)` : ''}`,
       'Gabarit symetrique : le retourner contre le chant arriere pour les derniers points.',
       'Ordre : boitiers Ø15 (butee de profondeur), passages Ø8, tiges, puis 1/2 tour.',
       'Cotes usuelles Minifix 15 : verifier la notice des ferrures achetees.',
@@ -536,6 +555,12 @@ export function generate1To1DrillingSvg(
     });
   }
 
+  // Gabarits de jonction : le haut de la joue ne se perce pas toujours.
+  const topNote = kind === 'hinge_35' || kind === 'system_32' ? null : topJointNote(plan);
+  if (topNote) {
+    items.push(`<text x="12" y="286" font-family="monospace" font-size="2.9" font-weight="bold" fill="#dc2626">${escapeHtml(topNote)}</text>`);
+  }
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
 ${items.join('\n')}
@@ -583,7 +608,7 @@ export function generateAllDrillingTemplatePages(config: FurnitureConfig): Drill
       pages.push({
         pageNumber: pageCounter++,
         title: `${plan.moduleName} — Joue${u.side || 's'} Partie Haute (Feuille ${i + 2}/${tall.length + 1})`,
-        subtitle: `Caler sur le haut de la joue · Joue de ${u.cheekMm} mm${plan.hasTop ? '' : ' (coffre sans plateau)'}`,
+        subtitle: `Caler sur le haut de la joue · Joue de ${u.cheekMm} mm${plan.hasTop ? (plan.topJointYsMm ? '' : ' (plateau rampant vissé au montage)') : ' (coffre sans plateau)'}`,
         moduleId: plan.moduleId,
         spliceMark: 'Repère B (Haut)',
         svg: buildCheekSheetSvg(plan, config.visibleThicknessMm, 'B', u.cheekMm, true, u.side),
@@ -646,7 +671,12 @@ function buildCheekSheetSvg(
   const oy = 46;
   const heightMm = Math.min(SHEET_STRIP_MM, cheekMm);
   const baseMm = half === 'A' ? 0 : cheekMm - heightMm;
-  items.push(...cheekStrip(plan, { ox, oy, widthMm: 150, heightMm, baseMm, joints: true, cheekMm }));
+  const topJointMm = plan.topJointYsMm
+    ? cheekMm === plan.cheekHeightsMm.left
+      ? plan.topJointYsMm.left
+      : plan.topJointYsMm.right
+    : undefined;
+  items.push(...cheekStrip(plan, { ox, oy, widthMm: 150, heightMm, baseMm, joints: true, topJointMm }));
 
   // Le bord réel de la joue, sur lequel la feuille se cale.
   const edgeY = half === 'A' ? oy + heightMm : oy;
@@ -665,11 +695,11 @@ function buildCheekSheetSvg(
   const jointRow =
     half === 'A'
       ? `Jonction du fond a ${frNum(plan.bottomThicknessMm / 2)} mm du bas`
-      : plan.hasTop
-        ? `Jonction du plateau a ${frNum(plan.topThicknessMm / 2)} mm du haut`
-        : 'Coffre sans plateau : aucun percage de jonction en haut';
+      : topJointMm !== undefined
+        ? `Jonction du plateau a ${frNum(round1(cheekMm - topJointMm))} mm du haut`
+        : (topJointNote(plan) ?? '');
   const noteY = oy + SHEET_STRIP_MM + 10;
-  [half === 'B' && !plan.hasTop ? jointRow : `${jointRow} : ${joints.join(' ; ')} mm`, shelfRowsNote(plan)].forEach((l, i) => {
+  [half === 'B' && topJointMm === undefined ? jointRow : `${jointRow} : ${joints.join(' ; ')} mm`, shelfRowsNote(plan)].forEach((l, i) => {
     items.push(`<text x="${ox}" y="${noteY + i * 4.5}" font-family="monospace" font-size="2.6" fill="#18181b">${escapeHtml(l)}</text>`);
   });
 

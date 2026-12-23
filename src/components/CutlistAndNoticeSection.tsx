@@ -1,8 +1,9 @@
 import { useMemo, useRef } from 'react';
 import { Archive, Download, FileCode2, FileJson, Printer, QrCode, Wrench } from 'lucide-react';
-import { computeHardwareBom, getMainLinearWidthMm, mountedDimensionsMm } from '../core/engine';
+import { computeHardwareBom, getMainLinearWidthMm, isTopScrewedOnSite, mountedDimensionsMm } from '../core/engine';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from '../core/materials';
 import { computeInteractiveNesting } from '../core/nesting';
+import { splitCutListByStock } from '../core/offcuts';
 import { buildCutlistCsv } from '../core/zipExport';
 import {
   buildWorkshopLabels,
@@ -83,8 +84,15 @@ export function CutlistAndNoticeSection({
 
   const stockBoardsCount = (nestingBoards ?? []).filter((b) => b.fromStock).length;
 
+  // Bon de commande : ce qui se débite dans une chute en stock y reste écrit, mais à part.
+  const { toOrder, onStock } = useMemo(() => splitCutListByStock(cutList, nestingBoards ?? []), [cutList, nestingBoards]);
+  const orderRows = [...toOrder.map((row) => ({ row, inStock: false })), ...onStock.map((row) => ({ row, inStock: true }))];
+  const toOrderQty = toOrder.reduce((acc, r) => acc + r.qty, 0);
+  const cutToSize = cost.cutToSize === true;
+  const boardsLabel = cutToSize ? 'découpe à la cote' : `${bom.totalBoards} panneau${bom.totalBoards > 1 ? 'x' : ''}`;
+
   const downloadCsvOrder = () => {
-    const csv = buildCutlistCsv(cutList, config, cost, nestingBoards, (hwSupplier ?? woodSupplier).name);
+    const csv = buildCutlistCsv(toOrder, config, cost, [], (hwSupplier ?? woodSupplier).name);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     triggerBlobDownload(blob, `commande-decoupe-${totalW}mm.csv`);
   };
@@ -138,7 +146,7 @@ export function CutlistAndNoticeSection({
     config.backPanelType === 'none'
       ? 'absent sur cette configuration'
       : config.backPanelType === 'hdf_3mm'
-        ? 'HDF rainuré 3 mm'
+        ? 'HDF 3 mm cloué'
         : 'fond plein structurel';
 
   const baseLabel =
@@ -179,6 +187,7 @@ export function CutlistAndNoticeSection({
   const wallCount = config.modules.length - groundCount;
   const groundW = getMainLinearWidthMm(config);
 
+  const slopedTopCodes = config.modules.flatMap((m, i) => (isTopScrewedOnSite(m, config) ? [`M${i + 1}-H`] : []));
   const sideCodes = config.modules.map((_, i) => `M${i + 1}-J`).join(', ');
   const bottomCodes = config.modules.map((_, i) => `M${i + 1}-F`).join(', ');
   const backCodes = config.modules.map((_, i) => `M${i + 1}-D`).join(', ');
@@ -202,7 +211,7 @@ export function CutlistAndNoticeSection({
     {
       num: '01',
       title: joinery.title,
-      piecesUsed: `${bom.totalCutPieces} pièces issues de ${bom.totalBoards} panneau${bom.totalBoards > 1 ? 'x' : ''}${stockBoardsCount > 0 ? ` et ${stockBoardsCount} chute${stockBoardsCount > 1 ? 's' : ''} en stock` : ''} (${sideCodes}…)`,
+      piecesUsed: `${cutToSize ? `${toOrderQty} pièces livrées à la cote` : `${bom.totalCutPieces} pièces issues de ${boardsLabel}`}${stockBoardsCount > 0 ? ` et ${stockBoardsCount} chute${stockBoardsCount > 1 ? 's' : ''} en stock` : ''} (${sideCodes}…)`,
       hardwareUsed: joinery.hardwareUsed,
       body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). ${joinery.drillingSentence}`,
       tip: joinery.tip,
@@ -212,7 +221,7 @@ export function CutlistAndNoticeSection({
       title: 'Montage des caissons & équerrage à 90°',
       piecesUsed: `${sideCodes}, ${bottomCodes}, traverses M*-T${config.backPanelType !== 'none' ? ` + fonds ${backCodes}` : ''}`,
       hardwareUsed: `${config.modules.length * 14} vis bois 4×35 mm${bom.backNailsOrScrewsQty > 0 ? ` · ${bom.backNailsOrScrewsQty} vis/pointes fond` : ''}`,
-      body: `${joinery.carcassSentence} Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
+      body: `${config.modules.some((m) => m.slopeEnabled) ? 'Étiquettes : joue #1 ou JG à gauche, joue #2 ou JD à droite.' : 'Étiquettes : joue #1 à gauche, joue #2 à droite.'} ${joinery.carcassSentence}${slopedTopCodes.length > 0 ? ` Plateau rampant (${slopedTopCodes.join(', ')}) : présentez-le entre les joues, tracez son épaisseur puis vissez-le à travers chaque joue (3 vis 5 × 60 mm, avant-trou Ø3 mm).` : ''} Fixez le panneau supérieur (hors coffre) puis plaquez le fond arrière (${backLabel}). Vérifiez impérativement que les deux diagonales du caisson soient égales (A = B).`,
       tip: 'Un caisson parfaitement d’équerre garantit des façades alignées sans frottement.',
     },
     {
@@ -304,7 +313,14 @@ export function CutlistAndNoticeSection({
 
   // Summarize panels required by zone/material
   const panelSummary = new Map<string, { name: string; format: string; count: number; thicknessMm: number }>();
-  for (const b of cost.packedBoards) {
+  // À la cote, le fournisseur livre des pièces : elles sont comptées par matériau, sans format de panneau.
+  for (const p of cutToSize ? toOrder : []) {
+    const key = `${p.materialId}-${p.thicknessMm}`;
+    const existing = panelSummary.get(key);
+    if (existing) existing.count += p.qty;
+    else panelSummary.set(key, { name: p.materialName, format: 'Pièces à la cote', count: p.qty, thicknessMm: p.thicknessMm });
+  }
+  for (const b of cutToSize ? [] : cost.packedBoards) {
     const key = `${b.materialId}-${b.thicknessMm}`;
     const existing = panelSummary.get(key);
     if (existing) {
@@ -351,8 +367,7 @@ export function CutlistAndNoticeSection({
               Bon de commande magasin / site marchand · {woodSupplier.name}
             </div>
             <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 dark:text-zinc-50 mt-0.5">
-              Liste de découpe &amp; commande ({bom.totalCutPieces} pièces · {bom.totalBoards} panneau
-              {bom.totalBoards > 1 ? 'x' : ''}
+              Liste de découpe &amp; commande ({toOrderQty} pièce{toOrderQty > 1 ? 's' : ''} à commander · {boardsLabel}
               {stockBoardsCount > 0 ? ` + ${stockBoardsCount} chute${stockBoardsCount > 1 ? 's' : ''} en stock` : ''})
             </h2>
           </div>
@@ -401,8 +416,16 @@ export function CutlistAndNoticeSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {cutList.map((row, idx) => (
-                <tr key={`${row.code}-${idx}`} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
+              {orderRows.map(({ row, inStock }, idx) => (
+                <tr
+                  key={`${row.code}-${idx}`}
+                  data-stock={inStock || undefined}
+                  className={
+                    inStock
+                      ? 'bg-emerald-50 dark:bg-emerald-950/30'
+                      : 'hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40'
+                  }
+                >
                   <td className="py-2.5 px-3.5 font-mono font-semibold text-zinc-900 dark:text-zinc-100">{row.code}</td>
                   <td className="py-2.5 px-3.5 text-zinc-700 dark:text-zinc-300">{row.moduleName}</td>
                   <td className="py-2.5 px-3.5 font-medium text-zinc-900 dark:text-zinc-100">{row.partName}</td>
@@ -411,7 +434,13 @@ export function CutlistAndNoticeSection({
                   <td className="py-2.5 px-3.5 font-mono font-semibold text-right tabular-nums text-zinc-900 dark:text-zinc-100">
                     {row.lengthMm} × {row.widthMm} × {row.thicknessMm}
                   </td>
-                  <td className="py-2.5 px-3.5 text-zinc-500 dark:text-zinc-400">{row.note}</td>
+                  {inStock ? (
+                    <td className="py-2.5 px-3.5 font-semibold text-emerald-900 dark:text-emerald-300">
+                      À ne pas commander : à débiter dans vos chutes en stock
+                    </td>
+                  ) : (
+                    <td className="py-2.5 px-3.5 text-zinc-500 dark:text-zinc-400">{row.note}</td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -484,7 +513,9 @@ export function CutlistAndNoticeSection({
             {/* Panels & Boards */}
             <div className="checklist-box border border-zinc-200 dark:border-zinc-800 rounded-xl p-4 bg-zinc-50/70 dark:bg-zinc-800/40 space-y-2">
               <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100 uppercase tracking-wide">
-                Panneaux à utiliser ({bom.totalBoards} plateaux → {bom.totalCutPieces} pièces)
+                {cutToSize
+                  ? `Pièces livrées à la cote (${toOrderQty})`
+                  : `Panneaux à utiliser (${bom.totalBoards} plateaux → ${toOrderQty} pièces)`}
               </div>
               <div className="space-y-2 text-xs">
                 {Array.from(panelSummary.values()).map((pan, i) => (

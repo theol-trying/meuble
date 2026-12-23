@@ -151,16 +151,24 @@ export interface JoineryCount {
   screws: number;
 }
 
-/** Profondeur des séparateurs (25 mm de retrait, derrière un éventuel double rail), comme dans la liste de découpe. */
-export function dividerJointLengthMm(carcassDepthMm: number, trackMm = 0): number {
-  return Math.max(120, carcassDepthMm - trackMm - 25);
+/** Profondeur des séparateurs : 25 mm de retrait, derrière un double rail ou une façade de coffre encastrée. */
+export function dividerJointLengthMm(carcassDepthMm: number, frontInsetMm = 0): number {
+  return Math.max(120, carcassDepthMm - frontInsetMm - 25);
+}
+
+/**
+ * Pente la plus forte d'un plateau rampant dont la jonction se perce encore : au-delà, une cheville horizontale
+ * ressortirait par sa face. Le plateau est alors tracé puis vissé à travers les joues au montage.
+ */
+export function isSlopedTopDrillable(bevelAngleDeg: number, topMm: number): boolean {
+  return bevelAngleDeg <= (topMm >= 18 ? 8 : 5);
 }
 
 export interface CarcassJoineryOptions {
-  /** Faux pour un coffre à couvercle : pas de plateau, donc pas de jonction haute. */
+  /** Faux sans jonction haute à percer : coffre à couvercle, plateau trop incliné. */
   hasTop?: boolean;
-  /** Profondeur prise à l'avant par le double rail des portes coulissantes. */
-  trackMm?: number;
+  /** Profondeur prise à l'avant : double rail des portes coulissantes, façade d'un coffre. */
+  frontInsetMm?: number;
 }
 
 /** Ferrures d'un module : 4 jonctions de caisson à pleine profondeur + 2 par séparateur (moitié sans plateau). */
@@ -168,10 +176,10 @@ export function moduleJoinery(
   method: AssemblyMethod,
   carcassDepthMm: number,
   verticalDividers: number,
-  { hasTop = true, trackMm = 0 }: CarcassJoineryOptions = {},
+  { hasTop = true, frontInsetMm = 0 }: CarcassJoineryOptions = {},
 ): JoineryCount {
   const carcass = jointFastenerLayout(method, carcassDepthMm, 'carcass');
-  const divider = jointFastenerLayout(method, dividerJointLengthMm(carcassDepthMm, trackMm), 'divider');
+  const divider = jointFastenerLayout(method, dividerJointLengthMm(carcassDepthMm, frontInsetMm), 'divider');
   const levels = hasTop ? 2 : 1;
   const carcassJoints = 2 * levels;
   const dividerJoints = levels * Math.max(0, verticalDividers);
@@ -189,7 +197,7 @@ export interface CheekMachining {
   shelfXsMm: number[];
   /** Hauteurs des taquets depuis le bas de la joue, au pas de 32 mm. */
   shelfYsMm: number[];
-  /** Axe des jonctions depuis le bas de la joue : fond, puis plateau s'il y en a un. */
+  /** Axe des jonctions depuis le bas de la joue : fond, puis plateau s'il y en a un à percer. */
   jointYsMm: number[];
 }
 
@@ -202,16 +210,29 @@ export function cheekMachining(input: {
   /** Épaisseur du plateau, 0 sans plateau (coffre). */
   topMm: number;
   trackMm?: number;
+  /** Pente du plateau sous un rampant. */
+  bevelAngleDeg?: number;
+  /** Hauteurs des trous d'embase de charnière, sur la même ligne que les taquets avant. */
+  avoidYsMm?: number[];
 }): CheekMachining {
-  const { cheekMm, lowestCheekMm, depthMm, bottomMm, topMm, trackMm = 0 } = input;
+  const { cheekMm, lowestCheekMm, depthMm, bottomMm, topMm, trackMm = 0, bevelAngleDeg = 0, avoidYsMm = [] } = input;
   // Coulissantes : la rangée avant recule derrière le double rail encastré.
   const front = 37 + trackMm;
   const shelfYsMm: number[] = [];
-  for (let y = bottomMm + 64; y <= lowestCheekMm - topMm - 64; y += 32) shelfYsMm.push(y);
+  for (let y = bottomMm + 64; y <= lowestCheekMm - topMm - 64; y += 32) {
+    // Deux trous Ø5 à moins de 8 mm d'axe se mordraient : ce niveau est sauté.
+    if (avoidYsMm.every((v) => Math.abs(v - y) >= 8)) shelfYsMm.push(y);
+  }
+  // Sous un rampant, le biais de la joue haute abaisse l'arête intérieure, sur laquelle s'aligne le plateau.
+  const slope = (bevelAngleDeg * Math.PI) / 180;
+  const topAxisMm = topMm / (2 * Math.cos(slope)) + (cheekMm > lowestCheekMm ? topMm * Math.tan(slope) : 0);
   return {
     shelfXsMm: [front, Math.max(front + 96, depthMm - 37)],
     shelfYsMm,
-    jointYsMm: topMm > 0 ? [bottomMm / 2, cheekMm - topMm / 2] : [bottomMm / 2],
+    jointYsMm:
+      topMm > 0 && isSlopedTopDrillable(bevelAngleDeg, topMm)
+        ? [bottomMm / 2, Math.round((cheekMm - topAxisMm) * 10) / 10]
+        : [bottomMm / 2],
   };
 }
 

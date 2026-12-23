@@ -205,7 +205,7 @@ function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], co
 <head><meta charset="utf-8" /><title>Notice Atelier — ${escapeHtml(config.projectName)}</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#18181b;">
   <h1 style="margin:0 0 6px;">Notice &amp; Inventaire Atelier — ${escapeHtml(config.projectName)}</h1>
-  <p style="color:#52525b;font-size:13px;">${bom.totalBoards} panneau${bom.totalBoards > 1 ? 'x' : ''} à acheter · ${bom.totalCutPieces} pièces · Masse estimée ${cost.estimatedWeightKg} kg · Total estimé ${cost.totalProjectEur.toFixed(2)} € TTC</p>
+  <p style="color:#52525b;font-size:13px;">${cost.cutToSize ? `Découpe à la cote : ${cost.totalCuts} pièce${cost.totalCuts > 1 ? 's' : ''} à commander, aucun panneau à acheter` : `${bom.totalBoards} panneau${bom.totalBoards > 1 ? 'x' : ''} à acheter`} · ${bom.totalCutPieces} pièces au total · Masse estimée ${cost.estimatedWeightKg} kg · Total estimé ${cost.totalProjectEur.toFixed(2)} € TTC</p>
   ${onStock.length > 0 ? `<p style="font-size:13px;"><strong>À débiter dans vos chutes en stock :</strong> ${escapeHtml(listPieceCodes(onStock))}</p>` : ''}
   ${assemblyEstimateHtml(estimate)}
   <h2>Outillage requis</h2>

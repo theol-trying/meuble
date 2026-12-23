@@ -479,7 +479,7 @@ export function buildGroupedCounterHtml(order: GroupedOrder): string {
 <body style="font-family:sans-serif;color:#18181b;padding:24px;max-width:960px;margin:0 auto;">
   <div style="border-bottom:2px solid #18181b;padding-bottom:12px;margin-bottom:16px;">
     <h1 style="margin:0;font-size:20px;">BON DE DÉCOUPE GROUPÉ — COMPTOIR ${supplierName}</h1>
-    <p style="margin:4px 0 0;color:#52525b;font-size:13px;">${order.projects.length} meubles · Trait de scie : ${order.kerfMm} mm · <strong>${order.grouped.boardsCount} panneaux</strong> (${order.separate.boardsCount} si commandés séparément) · <strong>${order.piecesCount} pièces</strong></p>
+    <p style="margin:4px 0 0;color:#52525b;font-size:13px;">${order.projects.length} meubles · Trait de scie : ${order.kerfMm} mm · ${order.cutToSize ? 'Découpe à la cote' : `<strong>${order.grouped.boardsCount} panneaux</strong> (${order.separate.boardsCount} si commandés séparément)`} · <strong>${order.piecesCount} pièces</strong></p>
     <p style="margin:4px 0 0;font-size:13px;">Estimation matière + ${order.cutToSize ? 'façonnage' : 'coupe'} : <strong>${eur(order.grouped.woodEur + order.grouped.cutServiceEur)} TTC</strong></p>
   </div>
   <h2 style="font-size:15px;margin:0 0 8px;">Meubles de la commande</h2>

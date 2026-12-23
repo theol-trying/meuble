@@ -1124,8 +1124,10 @@ export function FurnitureScene({
             const frac = (dv + 1) / (divs + 1);
             const hAtDiv = leftH + (rightH - leftH) * frac;
             const divH = Math.max(0.08, hAtDiv - (isCoff ? tFront : tVis) - tHid);
-            const divMesh = makePanelBox(tHid, divH, carcassD - railD - 0.02, cfg.hiddenMaterialId, hidMat, true);
-            divMesh.position.set((frac - 0.5) * innerW, -h / 2 + tHid + divH / 2, carcassZOffset - railD / 2);
+            // Derrière le double rail, ou derrière la façade d'un coffre.
+            const inset = isCoff ? tFront : railD;
+            const divMesh = makePanelBox(tHid, divH, carcassD - inset - 0.02, cfg.hiddenMaterialId, hidMat, true);
+            divMesh.position.set((frac - 0.5) * innerW, -h / 2 + tHid + divH / 2, carcassZOffset - inset / 2);
             modGroup.add(divMesh);
           }
 
@@ -1135,7 +1137,9 @@ export function FurnitureScene({
           const shelfMatId = isOpen ? cfg.visibleMaterialId : cfg.hiddenMaterialId;
           const shelfT = isOpen ? tVis : tHid;
           const bayCount = divs + 1;
-          const bayW = (innerW - divs * tHid) / bayCount - 0.004;
+          const bayOpenW = (innerW - divs * tHid) / bayCount;
+          const firstBayX = -innerW / 2 + bayOpenW / 2;
+          const bayW = bayOpenW - 0.004;
           for (let sh = 0; sh < shelves; sh++) {
             const sy = -h / 2 + tHid + ((sh + 1) / (shelves + 1)) * innerH;
             for (let b = 0; b < bayCount; b++) {
@@ -1148,14 +1152,17 @@ export function FurnitureScene({
 
           // Inner drawer tray
           if (mod.interior.innerDrawerTray) {
-            const tray = makeBox(innerW - 0.028, 0.075, carcassD - railD - 0.05, hidMat, true, false);
-            tray.position.set(0, -h / 2 + tHid + 0.05, carcassZOffset - railD / 2);
+            // Un seul caisson, dans la première travée ; derrière une porte, 20 mm de fourrure par côté (comme au débit).
+            const behindDoor = ['porte_gauche', 'porte_droite', 'double_porte'].includes(mod.exterior.frontType);
+            const trayW = Math.max(0.12, bayOpenW - (behindDoor ? 0.04 : 0) - 0.026);
+            const tray = makeBox(trayW, 0.075, carcassD - railD - 0.05, hidMat, true, false);
+            tray.position.set(firstBayX, -h / 2 + tHid + 0.05, carcassZOffset - railD / 2);
             modGroup.add(tray);
 
             const trayRunnerL = makeBox(0.011, 0.016, carcassD - 0.04, brushedNickelMat, false);
-            trayRunnerL.position.set(-innerW / 2 + 0.006, -h / 2 + tHid + 0.04, carcassZOffset);
+            trayRunnerL.position.set(firstBayX - trayW / 2 - 0.0065, -h / 2 + tHid + 0.04, carcassZOffset);
             const trayRunnerR = makeBox(0.011, 0.016, carcassD - 0.04, brushedNickelMat, false);
-            trayRunnerR.position.set(innerW / 2 - 0.006, -h / 2 + tHid + 0.04, carcassZOffset);
+            trayRunnerR.position.set(firstBayX + trayW / 2 + 0.0065, -h / 2 + tHid + 0.04, carcassZOffset);
             modGroup.add(trayRunnerL, trayRunnerR);
           }
 
@@ -1188,11 +1195,11 @@ export function FurnitureScene({
           if (mod.interior.trouserRack && innerH > 0.2) {
             const rackY = -h / 2 + tHid + Math.min(0.24, innerH * 0.35);
             const rackD = carcassD - railD - 0.06;
-            const rackW = innerW - 0.03;
+            const rackW = bayOpenW - 0.03;
             const sideBarL = makeBox(0.018, 0.024, rackD, blackSteelMat, false);
-            sideBarL.position.set(-rackW / 2, rackY, carcassZOffset);
+            sideBarL.position.set(firstBayX - rackW / 2, rackY, carcassZOffset);
             const sideBarR = makeBox(0.018, 0.024, rackD, blackSteelMat, false);
-            sideBarR.position.set(rackW / 2, rackY, carcassZOffset);
+            sideBarR.position.set(firstBayX + rackW / 2, rackY, carcassZOffset);
             modGroup.add(sideBarL, sideBarR);
             const barCount = Math.max(4, Math.min(8, Math.floor(rackD / 0.055)));
             for (let rb = 0; rb < barCount; rb++) {
@@ -1201,7 +1208,7 @@ export function FurnitureScene({
               createdGeometries.push(barGeo);
               const barMesh = new THREE.Mesh(barGeo, brushedNickelMat);
               barMesh.rotation.z = Math.PI / 2;
-              barMesh.position.set(0, rackY, bz);
+              barMesh.position.set(firstBayX, rackY, bz);
               modGroup.add(barMesh);
             }
           }

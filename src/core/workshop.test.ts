@@ -4,13 +4,16 @@ import { CAM_SPEC, DOWEL_SPEC, jointFastenerLayout } from './assembly.ts';
 import { computeModuleDrillingPlans, generate1To1DrillingSvg, generateAllDrillingTemplatePages } from './drilling.ts';
 import {
   buildCutList,
+  calculateProjectCost,
+  computeHardwareBom,
   countModuleHardware,
   countBaseHardware,
   createDefaultConfig,
   mountedDimensionsMm,
   validateConstraints,
 } from './engine.ts';
-import { computeInteractiveNesting, generateNestingDxf, offsetContour } from './nesting.ts';
+import { computeInteractiveNesting, generateNestingDxf, generateNestingGcode, offsetContour } from './nesting.ts';
+import { STARTER_PROJECT_PRESETS } from './presets.ts';
 import type { AssemblyMethod, FurnitureConfig } from './types.ts';
 
 function sloped(frontType: FurnitureConfig['modules'][number]['exterior']['frontType'], leftMm = 2200, rightMm = 1200): FurnitureConfig {
@@ -63,7 +66,11 @@ test('sous un rampant : perçages dans chaque joue, charnières du côté ferré
     assert.deepEqual(plan.cheekHeightsMm, { left: 2200, right: 1200 });
     assert.ok(Math.max(...plan.system32Holes.map((h) => h.yMm)) < 1200 - 18);
     const ys = [...plan.dowelHoles, ...plan.joineryHoles.filter((h) => h.label.startsWith('Joue'))].map((h) => h.yMm);
-    assert.ok(ys.includes(2191) && ys.includes(1191));
+    // 21,7° : le plateau rampant se trace et se visse au montage, seul le fond est percé d'avance.
+    assert.deepEqual([...new Set(ys)], [7.5]);
+    assert.equal(plan.topJointYsMm, null);
+    assert.ok(computeHardwareBom(cfg, buildCutList(cfg), calculateProjectCost(cfg, buildCutList(cfg))).items.some((i) => i.id === 'slope_screws' && i.qty === 6));
+    assert.ok(generateAllDrillingTemplatePages(cfg).some((p) => p.svg.includes('ne pas percer sa jonction')));
     const cups = plan.hingeCups.filter((h) => h.diameterMm === 35);
     assert.equal(cups.length, countModuleHardware(cfg.modules[0], cfg).hinges);
     assert.ok(cups.every((h) => h.yMm < 1200) && plan.hingePlateHoles.every((h) => h.yMm < 1200));
@@ -151,9 +158,21 @@ test('portes coulissantes : même recul des taquets au gabarit, au livret, au DX
   const dxf = generateNestingDxf([{ ...board, pieces: [cheek] }], cfg).split('\n');
   const rows = dxf.flatMap((l, i) => (l === 'DRILL_SYS32_5MM' && dxf[i - 2] === 'CIRCLE' ? [[Number(dxf[i + 2]), Number(dxf[i + 4])]] : []));
   assert.equal(rows.length, plan.system32Holes.length);
-  // Distance au chant avant, dans un sens ou dans l'autre selon la pose de la joue.
-  const depths = new Set(rows.map(([x, y]) => (cheek.rotated ? x - cheek.xMm : y - (board.boardWidthMm - cheek.yMm - cheek.widthMm))));
-  assert.deepEqual([...depths].sort((a, b) => a - b), cheek.rotated ? [37, 507] : [93, 563]);
+  // La première joue est la gauche : retournée, son chant avant est de l'autre côté que sur la droite.
+  const side = (uid: string) => {
+    const b = computeInteractiveNesting(cfg, cut).find((x) => x.pieces.some((p) => p.uid === uid));
+    const p = b?.pieces.find((x) => x.uid === uid);
+    assert.ok(b && p);
+    const out = generateNestingDxf([{ ...b, pieces: [p] }], cfg).split('\n');
+    const ds = out.flatMap((l, i) => {
+      if (l !== 'DRILL_SYS32_5MM' || out[i - 2] !== 'CIRCLE') return [];
+      return [p.rotated ? Number(out[i + 2]) - p.xMm : Number(out[i + 4]) - (b.boardWidthMm - p.yMm - p.widthMm)];
+    });
+    return { rotated: p.rotated, depths: [...new Set(ds)].sort((x, y) => x - y) };
+  };
+  const [l, d] = [side('M1-J#1'), side('M1-J#2')];
+  assert.deepEqual(d.depths, d.rotated ? [37, 507] : [93, 563]);
+  assert.deepEqual(l.depths, l.rotated ? [93, 563] : [37, 507]);
 });
 
 test('tourillons d’alignement : le gabarit porte la position calculée, pas 32 / 96 / 128 mm', () => {
@@ -202,4 +221,43 @@ test('modules muraux au-dessus : largeur au sol, hauteur totale, ni pied ni vis 
   assert.equal(mountedDimensionsMm(cfg).widthMm, ground.widthMm);
   assert.equal(mountedDimensionsMm(cfg).heightMm, 1900);
   assert.deepEqual(countBaseHardware(cfg), { interModuleBolts: 2 * bolts.interModuleBolts, legsOrPads: bolts.legsOrPads });
+});
+
+test('rampant doux : la jonction du plateau est percée dans son axe réel, abaissé par le biais de la joue haute', () => {
+  const cfg = sloped('niche', 1000, 940);
+  const [plan] = computeModuleDrillingPlans(cfg);
+  assert.ok(plan.topSlopeDeg > 0 && plan.topSlopeDeg <= 8 && plan.topJointYsMm);
+  const a = (plan.topSlopeDeg * Math.PI) / 180;
+  const t = cfg.visibleThicknessMm;
+  // Joue haute : arête intérieure à h − t·tan a, puis demi-épaisseur du plateau mesurée à la verticale.
+  assert.ok(Math.abs(plan.topJointYsMm.left - (1000 - t * Math.tan(a) - t / (2 * Math.cos(a)))) < 0.1);
+  assert.ok(Math.abs(plan.topJointYsMm.right - (940 - t / (2 * Math.cos(a)))) < 0.1);
+  assert.deepEqual(piece(cfg, 'M1-JG')?.cheek?.jointYsMm, [7.5, plan.topJointYsMm.left]);
+});
+
+test('taquets et embases de charnière : jamais deux trous qui se mordent', () => {
+  for (const preset of STARTER_PROJECT_PRESETS) {
+    for (const plan of computeModuleDrillingPlans(preset.config)) {
+      if (plan.hingePlatePart !== 'JOUE') continue;
+      for (const h of plan.hingePlateHoles) {
+        assert.ok(plan.shelfYsMm.every((y) => Math.abs(y - h.yMm) >= 8), `${preset.id} ${plan.moduleName} Y=${h.yMm}`);
+      }
+    }
+  }
+});
+
+test('coffre : le séparateur tient entre la façade et la traverse arrière', () => {
+  const cfg = createDefaultConfig();
+  const [J, FA, S, T] = ['M1-J', 'M1-FA', 'M1-S', 'M1-T'].map((c) => piece(cfg, c));
+  assert.ok(J && FA && S && T);
+  assert.ok(S.widthMm <= J.widthMm - FA.thicknessMm - T.thicknessMm);
+});
+
+test('G-code : aucun commentaire imbriqué, côté de la joue écrit', () => {
+  for (const preset of STARTER_PROJECT_PRESETS) {
+    const cut = buildCutList(preset.config);
+    const nc = generateNestingGcode(computeInteractiveNesting(preset.config, cut), 3, preset.config);
+    for (const line of nc.split('\n')) assert.doesNotMatch(line, /\([^)]*\(|\)[^(]+\)/, line);
+    assert.match(nc, /\(Percage sur M\d+-J#1 gauche\)/);
+  }
 });

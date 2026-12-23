@@ -191,7 +191,7 @@ export function expandStockForMaterial(
   const out: Array<{ item: OffcutStockItem; unit: number }> = [];
   const sorted = items
     .filter((it) => it.materialId === materialId && it.thicknessMm === thicknessMm)
-    .sort((a, b) => b.lengthMm * b.widthMm - a.lengthMm * a.widthMm || a.id.localeCompare(b.id));
+    .sort((a, b) => b.lengthMm * b.widthMm - a.lengthMm * a.widthMm || b.lengthMm - a.lengthMm || a.id.localeCompare(b.id));
   for (const item of sorted) {
     for (let u = 0; u < item.qty && out.length < MAX_STOCK_PIECES_PER_MATERIAL; u++) out.push({ item, unit: u + 1 });
   }

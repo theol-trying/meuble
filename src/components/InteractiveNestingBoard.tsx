@@ -84,6 +84,8 @@ export function InteractiveNestingBoard({
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   /** Pièce tenue par le pointeur : surlignée tout de suite, sélectionnée au relâchement (rien ne bouge sous le doigt). */
   const [draggedUid, setDraggedUid] = useState<string | null>(null);
+  /** Bandeau « plan recalculé » gardé jusqu'au relâchement : s'il partait, les panneaux remonteraient sous le doigt. */
+  const [dragStaleCount, setDragStaleCount] = useState(0);
   const [snapMm, setSnapMm] = useState<number>(5);
   const [hoverBoardIndex, setHoverBoardIndex] = useState<number | null>(null);
 
@@ -230,6 +232,7 @@ export function InteractiveNestingBoard({
     const pointerXMm = ((e.clientX - rect.left) / Math.max(10, rect.width)) * boardLengthMm;
     const pointerYMm = ((e.clientY - rect.top) / Math.max(10, rect.height)) * boardWidthMm;
 
+    setDragStaleCount(staleMoveCount);
     setDraggedUid(piece.uid);
     dragRef.current = {
       uid: piece.uid,
@@ -328,6 +331,7 @@ export function InteractiveNestingBoard({
   };
 
   const manualCount = Object.keys(overrides).length;
+  const shownStaleCount = draggedUid ? dragStaleCount : staleMoveCount;
   const usedBoards = boards.filter((b) => b.pieces.length > 0);
   const purchasedCount = usedBoards.filter((b) => !b.fromStock).length;
   const stockCount = usedBoards.length - purchasedCount;
@@ -338,7 +342,7 @@ export function InteractiveNestingBoard({
   const cutToSize = supplier.pricingMode === 'cut_to_size';
 
   // Façades qui devraient se suivre : débitées d'un seul tenant (≋), séparées à la main, ou impossibles à grouper.
-  const grain = { linked: 0, split: [] as string[], tooBig: [] as string[] };
+  const grain = { linked: 0, split: [] as string[], tooBig: [] as string[], sloped: [] as string[] };
   if (continuousGrain) {
     const rows = new Map<string, PlacedCutPiece[]>();
     for (const p of allPieces) {
@@ -348,6 +352,8 @@ export function InteractiveNestingBoard({
       else rows.set(p.code, [p]);
     }
     for (const [code, row] of rows) {
+      // Double porte sous un rampant : deux vantaux de formes différentes, jamais groupés.
+      if (/-P2[GD]$/.test(code)) grain.sloped.push(code);
       if (row.length < 2) continue;
       if (row.some((p) => p.grainMatchGroup)) grain.linked += 1;
       else if (row.some((p) => overrides[p.uid])) grain.split.push(code);
@@ -749,15 +755,15 @@ export function InteractiveNestingBoard({
         </div>
       </div>
 
-      {staleMoveCount > 0 && !readOnly && (
+      {shownStaleCount > 0 && !readOnly && (
         <p
           role="status"
           data-testid="nesting-stale-moves"
           className="text-xs rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 px-3 py-2"
         >
           Plan recalculé, car le meuble, le fournisseur, le fil ou le stock a changé :{' '}
-          {staleMoveCount > 1 ? `vos ${staleMoveCount} déplacements manuels sont mis` : 'votre déplacement manuel est mis'} de
-          côté. Revenir au réglage précédent les retrouve.
+          {shownStaleCount > 1 ? `vos ${shownStaleCount} déplacements manuels sont mis` : 'votre déplacement manuel est mis'} de
+          côté. Pour le{shownStaleCount > 1 ? 's' : ''} retrouver, revenez au réglage précédent avant de déplacer une autre pièce.
         </p>
       )}
 
@@ -876,13 +882,21 @@ export function InteractiveNestingBoard({
 
       {grain.linked > 0 && (
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-          ≋ : façades débitées d’un seul tenant (veinage continu), à couper dans l’ordre du plan.
+          {cutToSize
+            ? '≋ : façades à débiter d’un seul tenant (veinage continu). À demander au fournisseur : une commande à la cote ne le garantit pas.'
+            : '≋ : façades débitées d’un seul tenant (veinage continu), à couper dans l’ordre du plan.'}
         </p>
       )}
       {grain.tooBig.length > 0 && (
         <p className="text-[11px] text-amber-800 dark:text-amber-300" data-testid="continuous-grain-impossible">
           Veinage continu impossible pour {grain.tooBig.join(', ')} : le bloc dépasse le panneau de ce fournisseur
           (façades débitées séparément).
+        </p>
+      )}
+      {grain.sloped.length > 0 && (
+        <p className="text-[11px] text-amber-800 dark:text-amber-300">
+          Veinage continu impossible pour {grain.sloped.join(', ')} : sous un rampant, les deux vantaux n’ont pas la même
+          forme (débités séparément).
         </p>
       )}
       {grain.split.length > 0 && (

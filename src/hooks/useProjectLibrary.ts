@@ -160,7 +160,6 @@ export function useProjectLibrary(health: ServerHealth) {
   const [workspace, setWorkspace] = useState<WorkspaceCredentials | null>(loadWorkspace);
   // Toujours l'espace courant, même entre deux rendus : un seul espace est créé, quoi qu'il arrive.
   const workspaceRef = useRef(workspace);
-  const deletedIds = useRef<Set<string>>(loadDeletedIds());
   /** Suppressions de la session : une synchronisation déjà en cours ne doit pas les faire revenir. */
   const removedIds = useRef<Set<string>>(new Set());
   /** Liste reçue d'un autre onglet, qui l'a déjà écrite. */
@@ -180,8 +179,19 @@ export function useProjectLibrary(health: ServerHealth) {
   // Deux onglets ouverts : sans cette relecture, le dernier qui enregistre effacerait les projets de l'autre.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.workspace) {
+        // Code d'un autre appareil adopté dans l'autre onglet : même espace ici.
+        const creds = loadWorkspace();
+        if (creds) {
+          workspaceRef.current = creds;
+          setWorkspace(creds);
+        }
+        return;
+      }
       if (e.key !== STORAGE_KEYS.projects) return;
       fromOtherTab.current = loadProjects();
+      // Supprimé ici puis réenregistré dans l'autre onglet : il compte de nouveau.
+      for (const p of fromOtherTab.current) removedIds.current.delete(p.id);
       setProjects(fromOtherTab.current);
     };
     window.addEventListener('storage', onStorage);
@@ -193,7 +203,12 @@ export function useProjectLibrary(health: ServerHealth) {
     writeString(STORAGE_KEYS.activeProfile, activeProfileId);
   }, [profiles, activeProfileId]);
 
-  const persistDeleted = () => writeJson(STORAGE_KEYS.deletedProjects, [...deletedIds.current]);
+  /** Suppressions en attente du serveur : relues à chaque fois, les onglets partagent la même liste. */
+  const editDeleted = (edit: (ids: Set<string>) => void) => {
+    const ids = loadDeletedIds();
+    edit(ids);
+    writeJson(STORAGE_KEYS.deletedProjects, [...ids]);
+  };
 
   const ensureWorkspace = useCallback((): WorkspaceCredentials => {
     if (workspaceRef.current) return workspaceRef.current;
@@ -231,11 +246,10 @@ export function useProjectLibrary(health: ServerHealth) {
     const creds = ensureWorkspace();
     setSyncState({ kind: 'syncing' });
     try {
-      for (const id of [...deletedIds.current]) {
+      for (const id of loadDeletedIds()) {
         await api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(id)}`, creds, { method: 'DELETE' }, showWaking);
-        deletedIds.current.delete(id);
+        editDeleted((ids) => ids.delete(id));
       }
-      persistDeleted();
       const { projects: remoteRaw } = await api<{ projects: unknown[] }>(
         `/api/workspaces/${creds.id}/projects`,
         creds,
@@ -247,7 +261,7 @@ export function useProjectLibrary(health: ServerHealth) {
         .filter((p): p is SavedProject => p !== null);
       // La fusion s'affiche avant les envois et part de la liste du moment : ce qui est enregistré ou
       // supprimé pendant la synchronisation n'est jamais écrasé par une copie périmée.
-      const hidden = new Set([...deletedIds.current, ...removedIds.current]);
+      const hidden = new Set([...loadDeletedIds(), ...removedIds.current]);
       const { toUpload } = mergeProjects(projectsRef.current, remote, hidden);
       setProjects((prev) => mergeProjects(prev, remote, hidden).merged);
       for (const { id } of toUpload) {
@@ -272,9 +286,8 @@ export function useProjectLibrary(health: ServerHealth) {
 
   const saveProject = useCallback(
     (project: SavedProject) => {
-      deletedIds.current.delete(project.id);
+      editDeleted((ids) => ids.delete(project.id));
       removedIds.current.delete(project.id);
-      persistDeleted();
       setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)]);
       if (!syncEnabled) return;
       setSyncState({ kind: 'syncing' });
@@ -293,14 +306,12 @@ export function useProjectLibrary(health: ServerHealth) {
       setProjects((prev) => prev.filter((p) => p.id !== id));
       // Espace déjà synchronisé mais serveur pas encore joint (réveil) : suppression rejouée à la synchronisation.
       if (!syncEnabled && !workspace) return;
-      deletedIds.current.add(id);
-      persistDeleted();
+      editDeleted((ids) => ids.add(id));
       if (!syncEnabled) return;
       const creds = ensureWorkspace();
       api(`/api/workspaces/${creds.id}/projects/${encodeURIComponent(id)}`, creds, { method: 'DELETE' }, showWaking)
         .then(() => {
-          deletedIds.current.delete(id);
-          persistDeleted();
+          editDeleted((ids) => ids.delete(id));
           setSyncState({ kind: 'synced', atIso: new Date().toISOString() });
         })
         .catch(() => setSyncState({ kind: 'error', message: 'Suppression en attente (serveur injoignable)' }));
@@ -323,11 +334,8 @@ export function useProjectLibrary(health: ServerHealth) {
           ? (parsed as { projects: unknown[] }).projects
           : [parsed];
       const valid = list.map(normalizeSavedProject).filter((p): p is SavedProject => p !== null && !p.id.startsWith('preset-'));
-      for (const p of valid) {
-        removedIds.current.delete(p.id);
-        deletedIds.current.delete(p.id);
-      }
-      persistDeleted();
+      for (const p of valid) removedIds.current.delete(p.id);
+      editDeleted((ids) => valid.forEach((p) => ids.delete(p.id)));
       setProjects((prev) => mergeProjects(valid, prev, new Set()).merged);
       if (syncEnabled && valid.length > 0) {
         setSyncState({ kind: 'syncing' });

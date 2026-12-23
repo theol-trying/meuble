@@ -64,6 +64,8 @@ export function OrderAssistantSection({
     }
   };
 
+  const grainRows = toOrder.filter((p) => grainCodes.has(p.code));
+
   const handleDownloadCounterHtml = () => {
     const html = formatForGsbCounterHtml(config, toOrder, cost, supplierName, onStock, grainCodes);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
@@ -191,6 +193,16 @@ export function OrderAssistantSection({
               {onStockQty} pièce{onStockQty > 1 ? 's' : ''} à débiter dans vos chutes en stock
             </strong>
             , absente{onStockQty > 1 ? 's' : ''} de la commande : {listPieceCodes(onStock)}.
+          </p>
+        )}
+
+        {target !== 'gsb_counter' && grainRows.length > 0 && (
+          <p
+            data-testid="order-grain-note"
+            className="no-print text-xs rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 px-3 py-2"
+          >
+            <strong>Veinage continu : ce format ne le transmet pas.</strong> Demandez au fournisseur de débiter d’un seul
+            tenant, dans l’ordre : {listPieceCodes(grainRows)}.
           </p>
         )}
 

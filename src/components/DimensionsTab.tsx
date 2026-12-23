@@ -386,7 +386,7 @@ export function DimensionsTab({
                   }
                   className="w-full px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100"
                 >
-                  <option value="hdf_3mm">HDF rainuré 3 mm</option>
+                  <option value="hdf_3mm">HDF 3 mm cloué</option>
                   <option value="structural_15mm">Fond plein structurel</option>
                   <option value="none">Sans fond arrière</option>
                 </select>

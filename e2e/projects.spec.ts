@@ -28,12 +28,18 @@ function namedConfig(name: string, heightMm: number) {
 test('annuler après avoir ouvert un projet : le meuble et son projet reviennent ensemble', async ({ page }) => {
   await openApp(page, { config: namedConfig('Meuble A', 600) });
   await saveAs(page, 'Meuble A');
+  // Réglages de la pièce : ils appartiennent à ce meuble.
+  await page.getByTestId('btn-toggle-room').click();
+  const wall = page.getByTestId('room-context-panel').getByLabel('Largeur mur (mm)');
+  await wall.fill('3350');
   // Un modèle de départ ouvert, puis enregistré, devient un second projet.
   await page.getByTestId('btn-open-library').click();
   await library(page).getByTestId('btn-load-project-preset-bibliotheque').click();
   if (await library(page).isVisible()) await page.keyboard.press('Escape');
   await saveAs(page, 'Meuble B');
+  await expect(page.getByTestId('room-context-panel')).toBeHidden();
   await page.getByTestId('btn-undo').click();
+  await expect(wall).toHaveValue('3350');
   await page.getByTestId('btn-open-library').click();
   await expect(nameField(page)).toHaveValue('Meuble A');
   await library(page).getByTestId('btn-save-project').click();
@@ -112,6 +118,8 @@ test('chutes en stock : absentes de la commande, rappelées à part ; champ num�
   await expect(note).toContainText('dans vos chutes en stock');
   const codes = ((await note.textContent()) ?? '').match(/M\d-[A-Z]+/g) ?? [];
   expect(codes.length).toBeGreaterThan(0);
+  // Même règle dans le tableau du bon de commande : ces pièces y sont signalées à part.
+  await expect(page.locator('tr[data-stock]').first()).toContainText('À ne pas commander');
 
   await openTab(page, 'nesting');
   const width = page.getByTestId('offcut-stock-row-s').getByLabel('Largeur de la chute en mm');
@@ -154,4 +162,29 @@ test('fenêtre des projets : relâcher la souris sur le fond après une sélecti
   await expect(library(page)).toBeVisible();
   await page.mouse.click(5, 450);
   await expect(library(page)).toBeHidden();
+});
+
+test('nouvelle version publiée pendant la visite : l’onglet se recharge sans rien perdre', async ({ page }) => {
+  await openApp(page);
+  await saveAs(page, 'Avant la mise en ligne');
+  await page.getByTestId('btn-toggle-room').click();
+  const wall = page.getByTestId('room-context-panel').getByLabel('Largeur mur (mm)');
+  await wall.fill('3350');
+  await openTab(page, 'nesting');
+  await page.locator('[data-testid^="nesting-piece-"]').first().click();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('btn-auto-nest')).toContainText('(1)');
+  // Événement émis par Vite quand un fichier à empreinte a disparu du serveur.
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.evaluate(() => void window.dispatchEvent(new Event('vite:preloadError', { cancelable: true }))),
+  ]);
+  await expect(wall).toHaveValue('3350');
+  await openTab(page, 'nesting');
+  await expect(page.getByTestId('btn-auto-nest')).toContainText('(1)');
+  // Le projet ouvert est toujours le même : enregistrer le met à jour au lieu d'en créer un second.
+  await page.getByTestId('btn-open-library').click();
+  await library(page).getByTestId('btn-save-project').click();
+  await expect(library(page)).toContainText('Projet enregistré.');
+  expect(await stored(page, 'projects')).toHaveLength(1);
 });

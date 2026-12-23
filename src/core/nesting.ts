@@ -454,8 +454,9 @@ export function computeInteractiveNesting(
       a.outOfBounds =
         a.xMm < 0 ||
         a.yMm < 0 ||
-        a.xMm + dimA.wMm > board.boardLengthMm ||
-        a.yMm + dimA.hMm > board.boardWidthMm;
+        // Un trait de scie décimal laisse un reste d'arrondi : pas un dépassement.
+        a.xMm + dimA.wMm > board.boardLengthMm + 0.01 ||
+        a.yMm + dimA.hMm > board.boardWidthMm + 0.01;
       a.hasCollision = false;
       usedArea += a.lengthMm * a.widthMm;
 
@@ -499,21 +500,30 @@ export function nestingInputSignature(
   offcutStock: OffcutStockItem[] = [],
 ): string {
   const materials = new Set(cutList.map((p) => p.materialId));
-  const lots = new Set(cutList.map((p) => `${p.materialId}|${p.thicknessMm}`));
+  // Une chute où aucune pièce ne tient ne change rien au plan.
+  const isUsable = (it: OffcutStockItem) =>
+    cutList.some(
+      (p) =>
+        p.materialId === it.materialId &&
+        p.thicknessMm === it.thicknessMm &&
+        Math.min(p.lengthMm, p.widthMm) <= Math.min(it.lengthMm, it.widthMm) &&
+        Math.max(p.lengthMm, p.widthMm) <= Math.max(it.lengthMm, it.widthMm),
+    );
   const formats = [...materials].map((id) => {
     const offer = supplier.offers[id] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[id];
     return `${id}:${offer.boardLengthMm}x${offer.boardWidthMm}`;
   });
   const stock = offcutStock
-    .filter((it) => lots.has(`${it.materialId}|${it.thicknessMm}`))
+    .filter(isUsable)
     .map((it) => `${it.materialId}:${it.thicknessMm}:${it.lengthMm}x${it.widthMm}*${it.qty}`)
     .sort();
   return JSON.stringify([
     cutList.map((p) => `${p.code}*${p.qty}:${p.lengthMm}x${p.widthMm}x${p.thicknessMm}:${p.materialId}:${p.zone}`),
     formats,
     config.sawKerfMm,
-    config.continuousGrainFronts === true,
-    ZONES.map((z) => grainLockByZone[z]),
+    // Réglages de fil : seulement s'il y a des pièces sur lesquelles ils agissent.
+    config.continuousGrainFronts === true && cutList.some((p) => p.qty > 1 && isContinuousGrainCandidate(p)),
+    ZONES.map((z) => grainLockByZone[z] && cutList.some((p) => p.zone === z && isMaterialGrained(p.materialId))),
     stock,
   ]);
 }
@@ -608,7 +618,6 @@ export function nestingDxfLayers(method: AssemblyMethod): DxfLayer[] {
   return [
     { name: 'BOARD_OUTLINE', color: 7 },
     { name: 'CUT_PIECES', color: 1 },
-    { name: 'DADO_BACK_3X8', color: 4, label: 'rainure fond' },
     { name: 'POCKET_HINGE_35MM', color: 5, label: 'cuvettes Ø35' },
     { name: 'DRILL_SYS32_5MM', color: 6, label: 'Système 32' },
     ...JOINERY_LAYERS[method],
@@ -626,6 +635,18 @@ interface BoardDrilling {
 }
 
 /**
+ * Côté d'une joue dans le meuble : deux joues d'un même caisson sont symétriques, pas identiques. La première
+ * de la ligne (#1) est la gauche, la seconde la droite ; sous un rampant, le code le dit.
+ */
+export function cheekSide(p: { code: string; uid: string }): 'gauche' | 'droite' | null {
+  const suffix = p.code.split('-').pop();
+  if (suffix === 'JG') return 'gauche';
+  if (suffix === 'JD') return 'droite';
+  if (suffix !== 'J') return null;
+  return Number(p.uid.split('#').pop()) % 2 === 1 ? 'gauche' : 'droite';
+}
+
+/**
  * Tous les perçages d'une pièce : taquets, jonctions selon le mode d'assemblage et cuvettes de charnières.
  * Source unique du DXF et du G-code, aux mêmes cotes que les gabarits 1:1.
  */
@@ -636,9 +657,10 @@ function pieceDrillings(p: PlacedCutPiece, method: AssemblyMethod): BoardDrillin
     const W = p.widthMm;
     const cheek =
       p.cheek ?? cheekMachining({ cheekMm: p.lengthMm, lowestCheekMm: p.lengthMm, depthMm: W, bottomMm: 18, topMm: 18 });
-    // Pied de la joue à gauche, chant avant en bas de la pièce.
+    // Face intérieure dessus, pied à gauche : le chant avant est en haut sur une joue gauche, en bas sur une droite.
+    const left = cheekSide(p) === 'gauche';
     const drill = (layer: string, tool: string, y: number, fromFront: number, diameterMm: number, depthMm: number) =>
-      out.push({ layer, tool, diameterMm, depthMm, at: toBoardPoint(p, y, W - fromFront) });
+      out.push({ layer, tool, diameterMm, depthMm, at: toBoardPoint(p, y, left ? fromFront : W - fromFront) });
     for (const y of cheek.shelfYsMm) {
       for (const x of cheek.shelfXsMm) drill('DRILL_SYS32_5MM', 'foret D5 (taquets)', y, x, 5, 12);
     }
@@ -874,13 +896,6 @@ export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConf
       // Convert top-origin SVG y to bottom-origin CAD y
       const cadY = offsetY + (board.boardWidthMm - p.yMm - hMm);
       const toCad = (pt: BoardPoint) => ({ x: pt.xMm, y: offsetY + board.boardWidthMm - pt.yMm });
-      /** Rainure de 4 mm le long du chant arrière (en haut de la pièce), à 12 mm du bord. */
-      const backGroove = (insetMm: number) => {
-        const a = toCad(toBoardPoint(p, insetMm, 12));
-        const b = toCad(toBoardPoint(p, insetMm + Math.max(40, p.lengthMm - 2 * insetMm), 16));
-        addRect('DADO_BACK_3X8', Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-      };
-
       const contour = cutContour(p).map(toCad);
       contour.forEach((a, i) => {
         const b = contour[(i + 1) % contour.length];
@@ -888,16 +903,14 @@ export function generateNestingDxf(boards: BoardLayout[], config?: MachiningConf
       });
 
       // CNC machining layers by part code
-      const suffix = p.code.split('-').pop() ?? '';
-      if (suffix === 'J' || suffix === 'JG' || suffix === 'JD') backGroove(10);
-      else if (suffix === 'H' || suffix === 'F') backGroove(5);
       for (const h of pieceDrillings(p, method)) {
         const c = toCad(h.at);
         addCircle(h.layer, c.x, c.y, h.diameterMm / 2);
       }
 
       const bevelTag = p.bevelAngleDeg ? ` [Biais ${p.bevelAngleDeg}deg]` : '';
-      addText('LABELS', p.xMm + 16, cadY + hMm / 2, 24, `${p.uid} (${wMm}x${hMm})${bevelTag}`);
+      const side = cheekSide(p);
+      addText('LABELS', p.xMm + 16, cadY + hMm / 2, 24, `${p.uid}${side ? ` ${side}` : ''} (${wMm}x${hMm})${bevelTag}`);
     }
 
     offsetY += board.boardWidthMm + 250;
@@ -923,19 +936,21 @@ export function generateNestingGcode(boards: BoardLayout[], kerfMm: number, conf
     'G17',
     'G00 Z15.000',
   ];
-  const stop = (what: string) => out.push('G00 Z15.000', 'M05', 'M00', `(${what})`, 'M03 S16000');
+  /** Commentaire : GRBL et LinuxCNC refusent les parenthèses imbriquées. */
+  const note = (text: string) => `(${text.replace(/\s*[()]\s*/g, ' ').trim()})`;
+  const stop = (what: string) => out.push('G00 Z15.000', 'M05', 'M00', note(what), 'M03 S16000');
 
   for (const board of boards) {
     out.push('');
-    out.push(`(=== PANNEAU #${board.boardIndex}${board.fromStock ? ' CHUTE STOCK' : ''} : ${board.materialName} ${board.boardLengthMm}x${board.boardWidthMm}x${board.thicknessMm}mm | Trait ${kerfMm}mm ===)`);
+    out.push(note(`=== PANNEAU #${board.boardIndex}${board.fromStock ? ' CHUTE STOCK' : ''} : ${board.materialName} ${board.boardLengthMm}x${board.boardWidthMm}x${board.thicknessMm}mm | Trait ${kerfMm}mm ===`));
     const xy = (pt: BoardPoint) => `X${pt.xMm.toFixed(2)} Y${(board.boardWidthMm - pt.yMm).toFixed(2)}`;
 
     // 1. Perçages, regroupés par outil.
-    const byTool = new Map<string, Array<{ uid: string; hole: BoardDrilling }>>();
+    const byTool = new Map<string, Array<{ uid: string; side: string; hole: BoardDrilling }>>();
     for (const p of board.pieces) {
       for (const hole of pieceDrillings(p, method)) {
         const list = byTool.get(hole.tool) ?? [];
-        list.push({ uid: p.uid, hole });
+        list.push({ uid: p.uid, side: cheekSide(p) ?? '', hole });
         byTool.set(hole.tool, list);
       }
     }
@@ -943,7 +958,7 @@ export function generateNestingGcode(boards: BoardLayout[], kerfMm: number, conf
       stop(`Outil : ${tool} - panneau ${board.boardIndex}`);
       let uid = '';
       for (const h of holes) {
-        if (h.uid !== uid) out.push(`(Percage sur ${h.uid})`);
+        if (h.uid !== uid) out.push(note(`Percage sur ${h.uid} ${h.side}`));
         uid = h.uid;
         out.push(`G00 ${xy(h.hole.at)}`, `G01 Z-${h.hole.depthMm.toFixed(3)} F${h.hole.diameterMm > 20 ? 300 : 450}`, 'G00 Z5.000');
       }

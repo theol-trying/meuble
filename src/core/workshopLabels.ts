@@ -1,4 +1,4 @@
-import { isMaterialGrained } from './nesting.ts';
+import { cheekSide, isMaterialGrained } from './nesting.ts';
 import type { BoardLayout, CutPiece, FurnitureConfig } from './types.ts';
 import { escapeHtml } from './escape.ts';
 
@@ -287,12 +287,13 @@ export function buildWorkshopLabels(
       uidCounters[row.code] = idx;
       const uid = `${row.code}#${idx}`;
       const cleanBase = baseUrl.replace(/\/$/, '');
+      const side = row.code.endsWith('-J') ? cheekSide({ code: row.code, uid }) : null;
       const qrPayload = `${cleanBase}/?step=${stepInfo.step}&piece=${encodeURIComponent(uid)}`;
       labels.push({
         uid,
         code: row.code,
         moduleName: row.moduleName,
-        partName: row.partName,
+        partName: side ? `Joue ${side}` : row.partName,
         dimsLabel: `${row.lengthMm} × ${row.widthMm} mm`,
         thicknessMm: row.thicknessMm,
         materialName: row.materialName,

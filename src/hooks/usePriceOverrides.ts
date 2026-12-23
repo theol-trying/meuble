@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SUPPLIERS_CATALOG } from '../core/materials';
 import {
   applyPriceOverrides,
@@ -20,9 +20,23 @@ export function usePriceOverrides() {
   const [priceOverrides, setPriceOverrides] = useState<PriceOverrides>(() =>
     normalizePriceOverrides(readJson(STORAGE_KEYS.priceOverrides), SUPPLIER_IDS),
   );
+  /** Prix reçus d'un autre onglet, qui les a déjà écrits. */
+  const fromOtherTab = useRef<PriceOverrides | null>(null);
   useEffect(() => {
+    if (priceOverrides === fromOtherTab.current) return;
     writeJson(STORAGE_KEYS.priceOverrides, priceOverrides);
   }, [priceOverrides]);
+
+  // Prix modifiés ou importés dans un autre onglet : repris ici, sinon le prochain changement les effacerait.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEYS.priceOverrides) return;
+      fromOtherTab.current = normalizePriceOverrides(readJson(STORAGE_KEYS.priceOverrides), SUPPLIER_IDS);
+      setPriceOverrides(fromOtherTab.current);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const suppliers = useMemo(() => applyPriceOverrides(SUPPLIERS_CATALOG, priceOverrides), [priceOverrides]);
 

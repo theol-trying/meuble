@@ -126,6 +126,10 @@ test('déplacements manuels : l’empreinte change avec les pièces, le format, 
   // Une chute d'un autre matériau ne change rien à ce plan.
   const other = normalizeOffcutStock([{ id: 'x', materialId: 'osb_3', thicknessMm: 12, lengthMm: 900, widthMm: 900 }]).items;
   assert.equal(sig(cfg, LM, LOCK, [...stock, ...other]), base);
+  // Ni une chute trop petite pour la moindre pièce, ni un veinage continu sans façades à grouper.
+  const tiny = normalizeOffcutStock([{ id: 't', materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 90, widthMm: 60 }]).items;
+  assert.equal(sig(cfg, LM, LOCK, [...stock, ...tiny]), base);
+  assert.equal(sig({ ...cfg, continuousGrainFronts: true }), base);
 });
 
 test('façade déplacée à la main : son bloc perd le repère de veinage continu', () => {
@@ -172,4 +176,38 @@ test('guillotine : pièce plus grande que le panneau, posée sur une chute assez
   const two = packGuillotine([item(0), item(1), small], { lengthMm: 2440, widthMm: 1220 }, 3, stock);
   assert.equal(two.oversize.length, 1);
   assert.equal(two.bins.reduce((acc, b) => acc + b.placements.length, 0), 2);
+});
+
+test('chutes de même surface : le plan ne dépend pas de leur identifiant', () => {
+  const cfg = createDefaultConfig();
+  const cut = buildCutList(cfg);
+  const plan = (first: string) => {
+    const stock = normalizeOffcutStock([
+      { id: first, materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 1200, widthMm: 500, qty: 1 },
+      { id: 'm', materialId: 'contreplaque_bouleau', thicknessMm: 15, lengthMm: 1000, widthMm: 600, qty: 1 },
+    ]).items;
+    return computeInteractiveNesting(cfg, cut, LM, { grainLockByZone: LOCK, overrides: {}, offcutStock: stock }).map(
+      (b) => `${b.boardLengthMm}:${b.pieces.map((p) => `${p.uid}@${p.xMm},${p.yMm}`).join(' ')}`,
+    );
+  };
+  assert.deepEqual(plan('a'), plan('z'));
+});
+
+test('découpe à la cote : la notice du ZIP n’annonce aucun panneau à acheter', () => {
+  const { cfg, cut, boards } = withStock(CUT_TO_SIZE);
+  const cost = calculateProjectCost(cfg, cut, CUT_TO_SIZE, undefined, boards);
+  const zip = new TextDecoder().decode(
+    buildCompleteProjectZip({ config: cfg, cutList: cut, cost, nestingBoards: boards, supplierName: CUT_TO_SIZE.name }),
+  );
+  assert.match(zip, new RegExp(`Découpe à la cote : ${cost.totalCuts} pièces à commander, aucun panneau`));
+  assert.doesNotMatch(zip, /panneaux à acheter/);
+});
+
+test('trait de scie décimal : pas de fausse alerte au bord du panneau', () => {
+  const preset = STARTER_PROJECT_PRESETS.find((p) => p.id === 'preset-dressing');
+  assert.ok(preset);
+  const base = preset.config;
+  const cfg = { ...base, sawKerfMm: 2.4, modules: distributeTotalWidthMm(base.modules, base.totalWidthMm - 60) };
+  const boards = computeInteractiveNesting(cfg, buildCutList(cfg), LM);
+  assert.ok(boards.flatMap((b) => b.pieces).every((p) => !p.outOfBounds && !p.hasCollision));
 });

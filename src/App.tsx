@@ -30,7 +30,7 @@ import {
 } from './core/engine';
 import { CATALOG_PRICE_BASIS_ISO, HARDWARE_SUPPLIERS_CATALOG } from './core/materials';
 import { computeInteractiveNesting, nestingCollisionWarning, nestingInputSignature } from './core/nesting';
-import { normalizeConfig, normalizeSavedProject, withoutRoomPhoto } from './core/sanitize';
+import { normalizeConfig, normalizeRoomContext, normalizeSavedProject, withoutRoomPhoto } from './core/sanitize';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './core/roomCollision';
 import type {
   FurnitureConfig,
@@ -62,6 +62,7 @@ import {
   encodeSharePayload,
   readShareLocation,
 } from './lib/share';
+import { BEFORE_AUTO_RELOAD, saveTabState, takeTabState } from './lib/tabState';
 import type { SceneExportHandlers } from './three/FurnitureScene';
 
 const FurnitureScene = lazy(() =>
@@ -103,6 +104,8 @@ type WorkspaceTab = 'studio' | 'suppliers' | 'nesting' | 'docs';
 /** Projet auquel appartient le meuble affiché (null : jamais enregistré). */
 interface EditingSession {
   projectId: string | null;
+  /** Pièce (murs, prises, photo) au moment où l'on a quitté ce meuble : « Annuler » la rend avec lui. */
+  roomContext?: RoomContextConfig;
 }
 
 /** Déplacements faits à la main sur le calepinage, valables pour les seules pièces d'alors. */
@@ -114,6 +117,20 @@ interface ManualNesting {
 const NO_OVERRIDES: Record<string, ManualPieceOverride> = {};
 const NO_MANUAL_NESTING: ManualNesting = { signature: null, overrides: NO_OVERRIDES };
 
+type GrainLocks = Record<'visible' | 'front' | 'hidden', boolean>;
+const DEFAULT_GRAIN_LOCKS: GrainLocks = { visible: true, front: true, hidden: false };
+
+/** Reprise après un rechargement automatique (hors du composant : lue une seule fois). */
+const resumed = takeTabState();
+const resumedProjectId = typeof resumed.projectId === 'string' ? resumed.projectId : null;
+const resumedGrainLocks = { ...DEFAULT_GRAIN_LOCKS, ...(resumed.grainLockByZone as Partial<GrainLocks> | undefined) };
+/** Écrit par la version précédente du site : repris seulement s'il a bien la forme attendue. */
+function resumedManualNesting(): ManualNesting {
+  const m = resumed.manualNesting as Partial<ManualNesting> | null | undefined;
+  return m && typeof m.signature === 'string' && typeof m.overrides === 'object' && m.overrides !== null
+    ? { signature: m.signature, overrides: m.overrides }
+    : NO_MANUAL_NESTING;
+}
 
 export default function App() {
   // Lien partagé ouvert en lecture seule (le meuble de l'atelier local reste intact).
@@ -129,7 +146,10 @@ export default function App() {
     replace: replaceConfig,
     undo: handleUndo,
     redo: handleRedo,
-  } = useConfigHistory(() => normalizeConfig(readJson(STORAGE_KEYS.config)) ?? createDefaultConfig(), isReadOnlyShare);
+  } = useConfigHistory(
+    () => normalizeConfig(resumed.config) ?? normalizeConfig(readJson(STORAGE_KEYS.config)) ?? createDefaultConfig(),
+    isReadOnlyShare,
+  );
 
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => {
     if (typeof window !== 'undefined') {
@@ -166,7 +186,9 @@ export default function App() {
   const activeProfile = library.activeProfile;
 
   // Room interior & AR 1:1
-  const [roomContext, setRoomContext] = useState<RoomContextConfig>(() => createDefaultRoomContext());
+  const [roomContext, setRoomContext] = useState<RoomContextConfig>(() => normalizeRoomContext(resumed.roomContext));
+  const roomRef = useRef(roomContext);
+  roomRef.current = roomContext;
   const [arPanelOpen, setArPanelOpen] = useState<boolean>(false);
   const [usdzUrl, setUsdzUrl] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<boolean>(false);
@@ -175,12 +197,8 @@ export default function App() {
   const webXrSupported = typeof navigator !== 'undefined' && 'xr' in navigator;
 
   // Interactive nesting overrides & wood-grain lock
-  const [grainLockByZone, setGrainLockByZone] = useState<Record<'visible' | 'front' | 'hidden', boolean>>({
-    visible: true,
-    front: true,
-    hidden: false,
-  });
-  const [manualNesting, setManualNesting] = useState<ManualNesting>(NO_MANUAL_NESTING);
+  const [grainLockByZone, setGrainLockByZone] = useState<GrainLocks>(resumedGrainLocks);
+  const [manualNesting, setManualNesting] = useState<ManualNesting>(resumedManualNesting);
   // Chutes en stock (navigateur uniquement), ignorées sur un partage en lecture seule
   const offcutStock = useOffcutStock();
   const nestingStock = isReadOnlyShare ? undefined : offcutStock.activeItems;
@@ -195,18 +213,20 @@ export default function App() {
   } = usePriceOverrides();
   const hardwareSuppliers = HARDWARE_SUPPLIERS_CATALOG;
 
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(resumedProjectId);
   // Chaque version du meuble garde son projet : « Annuler » après avoir ouvert un projet revient aussi au
-  // projet d'avant, et « Enregistrer » n'écrase jamais le mauvais.
-  const sessionRef = useRef<EditingSession>({ projectId: null });
+  // projet d'avant, avec sa pièce, et « Enregistrer » n'écrase pas le mauvais.
+  const sessionRef = useRef<EditingSession>({ projectId: resumedProjectId });
   const sessionsRef = useRef(new WeakMap<FurnitureConfig, EditingSession>());
   useEffect(() => {
     const known = sessionsRef.current.get(config);
     if (!known) {
       sessionsRef.current.set(config, sessionRef.current);
     } else if (known !== sessionRef.current) {
+      sessionRef.current.roomContext = roomRef.current;
       sessionRef.current = known;
       setActiveProjectId(known.projectId);
+      if (known.roomContext) setRoomContext(known.roomContext);
     }
   }, [config]);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
@@ -220,6 +240,17 @@ export default function App() {
     if (isReadOnlyShare) return;
     writeJson(STORAGE_KEYS.config, config);
   }, [config, isReadOnlyShare]);
+
+  // Rechargement automatique après une mise en ligne : l'état de l'onglet est repris au démarrage suivant.
+  useEffect(() => {
+    if (isReadOnlyShare) return;
+    const keep = () => {
+      const state = { config, projectId: activeProjectId, manualNesting, grainLockByZone };
+      saveTabState({ ...state, roomContext }, { ...state, roomContext: withoutRoomPhoto(roomContext) });
+    };
+    window.addEventListener(BEFORE_AUTO_RELOAD, keep);
+    return () => window.removeEventListener(BEFORE_AUTO_RELOAD, keep);
+  }, [isReadOnlyShare, config, activeProjectId, manualNesting, grainLockByZone, roomContext]);
 
   useEffect(() => {
     return () => {
@@ -309,6 +340,7 @@ export default function App() {
         return;
       }
       setSharedSnapshot(snap);
+      sessionRef.current.roomContext = roomRef.current; // la pièce personnelle, retrouvée en quittant le partage
       replaceConfig(snap.config);
       if (snap.roomContext) setRoomContext(snap.roomContext);
       setSelectedModuleId(snap.config.modules[0]?.id ?? 'mod-1');
@@ -553,6 +585,7 @@ export default function App() {
         replaceConfig(own);
       }
     } else {
+      sessionRef.current.roomContext = roomContext;
       sessionsRef.current.set(config, sessionRef.current);
     }
     sessionRef.current = { projectId };
@@ -1238,7 +1271,11 @@ export default function App() {
         hardwareTariff={activeHardwareOverride}
         grainLockByZone={grainLockByZone}
         offcutStock={nestingStock}
-        onApplyVariantB={(next) => safeChangeConfig(() => next)}
+        onApplyVariantB={(next) => {
+          // Copie : un modèle est un objet partagé, il ne doit pas entrer tel quel dans l'historique.
+          const copy = structuredClone(next);
+          safeChangeConfig(() => copy);
+        }}
         readOnly={isReadOnlyShare}
       />
       </Suspense>
