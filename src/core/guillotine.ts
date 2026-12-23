@@ -305,6 +305,8 @@ interface RunOutcome {
   stockBins: WorkBin[];
   boards: WorkBin[];
   purchased: number;
+  /** Pièces sans place : trop grandes pour un panneau neuf, et plus de chute assez grande. */
+  unplaced: number[];
   stockPieceArea: number;
   usableOffcutArea: number;
   cuts: number;
@@ -346,6 +348,7 @@ function runStrategy(
   const n = sorted.length;
   const stockBins = stockSpecs.map(newBin);
   const boards: WorkBin[] = [];
+  const unplaced: number[] = [];
   const c: Candidate = { bin: null, rectIndex: 0, ori: null, s1: Infinity, s2: Infinity };
   for (let i = 0; i < n; i++) {
     const it = sorted[i];
@@ -353,6 +356,10 @@ function runStrategy(
     let found = stockBins.length > 0 && findBest(c, stockBins, oris[i], minW[i], minH[i], s.fit, true);
     if (!found) found = findBest(c, boards, oris[i], minW[i], minH[i], s.fit, s.globalBins);
     if (!found) {
+      if (!fitsSpec(it, board)) {
+        unplaced.push(it.id);
+        continue;
+      }
       if (boards.length >= maxBoards) return null;
       const fresh = newBin(board);
       boards.push(fresh);
@@ -375,6 +382,7 @@ function runStrategy(
     stockBins: usedStock,
     boards,
     purchased: boards.length,
+    unplaced,
     stockPieceArea,
     usableOffcutArea: usable,
     cuts,
@@ -386,6 +394,7 @@ function runStrategy(
  * stock employées, moins de coupes, puis plus de surface en chutes réutilisables.
  */
 function isBetter(a: RunOutcome, b: RunOutcome): boolean {
+  if (a.unplaced.length !== b.unplaced.length) return a.unplaced.length < b.unplaced.length;
   if (a.purchased !== b.purchased) return a.purchased < b.purchased;
   if (Math.abs(a.stockPieceArea - b.stockPieceArea) > EPS) return a.stockPieceArea > b.stockPieceArea;
   if (a.cuts !== b.cuts) return a.cuts < b.cuts;
@@ -413,7 +422,7 @@ export function packGuillotine(
   const oversize: number[] = [];
   const fitting: PackItem[] = [];
   for (const it of items) {
-    if (fitsSpec(it, boardSpec)) fitting.push(it);
+    if (fitsSpec(it, boardSpec) || stock.some((spec) => fitsSpec(it, spec))) fitting.push(it);
     else oversize.push(it.id);
   }
   if (fitting.length === 0) return { bins: [], oversize, strategiesTried: 0 };
@@ -442,7 +451,9 @@ export function packGuillotine(
     if (done.has(sig)) continue;
     done.add(sig);
     tried += 1;
-    const outcome = runStrategy(prepared[st.order], boardSpec, kerf, stock, st, best ? best.purchased : Infinity);
+    // Abandon anticipé seulement si le meilleur plan pose déjà toutes les pièces.
+    const cap = best && best.unplaced.length === 0 ? best.purchased : Infinity;
+    const outcome = runStrategy(prepared[st.order], boardSpec, kerf, stock, st, cap);
     if (outcome && (!best || isBetter(outcome, best))) best = outcome;
   }
   const chosen = best as RunOutcome;
@@ -454,7 +465,7 @@ export function packGuillotine(
   });
   return {
     bins: [...chosen.stockBins.map(toPacked), ...chosen.boards.map(toPacked)],
-    oversize,
+    oversize: [...oversize, ...chosen.unplaced],
     strategiesTried: tried,
   };
 }

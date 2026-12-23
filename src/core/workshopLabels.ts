@@ -228,6 +228,8 @@ export interface WorkshopLabelItem {
   thicknessMm: number;
   materialName: string;
   boardNumber: number;
+  /** La pièce se débite dans une chute en stock, pas dans un panneau acheté. */
+  fromStock: boolean;
   edgeSides: { top: boolean; bottom: boolean; left: boolean; right: boolean };
   grainDirection: 'horizontal' | 'free';
   assemblyStep: number;
@@ -260,10 +262,10 @@ export function buildWorkshopLabels(
   nestingBoards: BoardLayout[],
   baseUrl = 'https://meuble-3ii0.onrender.com',
 ): WorkshopLabelItem[] {
-  const boardMap = new Map<string, number>();
+  const boardMap = new Map<string, BoardLayout>();
   for (const b of nestingBoards) {
     for (const p of b.pieces) {
-      boardMap.set(p.uid, b.boardIndex);
+      boardMap.set(p.uid, b);
     }
   }
 
@@ -294,7 +296,8 @@ export function buildWorkshopLabels(
         dimsLabel: `${row.lengthMm} × ${row.widthMm} mm`,
         thicknessMm: row.thicknessMm,
         materialName: row.materialName,
-        boardNumber: boardMap.get(uid) ?? 1,
+        boardNumber: boardMap.get(uid)?.boardIndex ?? 1,
+        fromStock: boardMap.get(uid)?.fromStock === true,
         edgeSides: defaultEdges,
         grainDirection: grained ? 'horizontal' : 'free',
         assemblyStep: stepInfo.step,
@@ -320,7 +323,7 @@ export function generateWorkshopLabelsHtml(config: FurnitureConfig, labels: Work
       return `<div class="lbl">
         <div class="lbl-head">
           <div>
-            <div class="code">${escapeHtml(lb.uid)} <span class="badge">Panneau #${lb.boardNumber}</span></div>
+            <div class="code">${escapeHtml(lb.uid)} <span class="badge">${lb.fromStock ? 'Chute en stock' : 'Panneau'} #${lb.boardNumber}</span></div>
             <div class="mod">${escapeHtml(lb.moduleName)} — ${escapeHtml(lb.partName)}</div>
           </div>
           <div class="step">Étape ${lb.assemblyStep}</div>

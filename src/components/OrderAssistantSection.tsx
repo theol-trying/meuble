@@ -8,13 +8,17 @@ import {
   type OrderAssistantTarget,
 } from '../core/assistantExport';
 import { computeConsumablesBom } from '../core/engine';
-import type { CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
+import { continuousGrainCodes } from '../core/nesting';
+import { listPieceCodes, splitCutListByStock } from '../core/offcuts';
+import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from '../core/types';
 import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface OrderAssistantSectionProps {
   config: FurnitureConfig;
   cutList: CutPiece[];
   cost: CostBreakdown;
+  /** Calepinage retenu : les pièces posées sur une chute en stock ne se commandent pas. */
+  nestingBoards: BoardLayout[];
   supplierName: string;
 }
 
@@ -29,6 +33,7 @@ export function OrderAssistantSection({
   config,
   cutList,
   cost,
+  nestingBoards,
   supplierName,
 }: OrderAssistantSectionProps) {
   const [target, setTarget] = useState<OrderAssistantTarget>('ilicut');
@@ -39,12 +44,15 @@ export function OrderAssistantSection({
     [config, cutList, cost],
   );
 
+  const { toOrder, onStock } = useMemo(() => splitCutListByStock(cutList, nestingBoards), [cutList, nestingBoards]);
+  const onStockQty = onStock.reduce((acc, p) => acc + p.qty, 0);
+  const grainCodes = useMemo(() => continuousGrainCodes(nestingBoards), [nestingBoards]);
+
   const formattedText = useMemo(() => {
-    if (target === 'ilicut') return formatForIlicut(cutList, config);
-    if (target === 'tosize') return formatForTosize(cutList, config);
-    if (target === 'boutique_bois') return formatForBoutiqueDuBois(cutList, config);
-    return formatForIlicut(cutList, config);
-  }, [target, cutList, config]);
+    if (target === 'tosize') return formatForTosize(toOrder, config);
+    if (target === 'boutique_bois') return formatForBoutiqueDuBois(toOrder, config);
+    return formatForIlicut(toOrder, config);
+  }, [target, toOrder, config]);
 
   const handleCopy = async () => {
     try {
@@ -57,7 +65,7 @@ export function OrderAssistantSection({
   };
 
   const handleDownloadCounterHtml = () => {
-    const html = formatForGsbCounterHtml(config, cutList, cost, supplierName);
+    const html = formatForGsbCounterHtml(config, toOrder, cost, supplierName, onStock, grainCodes);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     triggerBlobDownload(blob, `bon-decoupe-${config.selectedSupplier}-${config.totalWidthMm}mm.html`);
   };
@@ -174,6 +182,18 @@ export function OrderAssistantSection({
           </div>
         </div>
 
+        {onStockQty > 0 && (
+          <p
+            data-testid="order-stock-note"
+            className="text-xs rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 px-3 py-2"
+          >
+            <strong>
+              {onStockQty} pièce{onStockQty > 1 ? 's' : ''} à débiter dans vos chutes en stock
+            </strong>
+            , absente{onStockQty > 1 ? 's' : ''} de la commande : {listPieceCodes(onStock)}.
+          </p>
+        )}
+
         {target !== 'gsb_counter' ? (
           <div className="space-y-2 no-print">
             <div className="flex items-center justify-end">
@@ -233,9 +253,12 @@ export function OrderAssistantSection({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                  {cutList.map((p) => (
+                  {toOrder.map((p) => (
                     <tr key={`${p.code}-${p.moduleId}`} className="text-zinc-800 dark:text-zinc-200">
-                      <td className="py-1.5 px-3 font-mono font-bold">{p.code}</td>
+                      <td className="py-1.5 px-3 font-mono font-bold">
+                        {p.code}
+                        {grainCodes.has(p.code) ? ' ≋' : ''}
+                      </td>
                       <td className="py-1.5 px-3">{p.partName}</td>
                       <td className="py-1.5 px-3">{p.materialName} ({p.thicknessMm} mm)</td>
                       <td className="py-1.5 px-3 font-mono tabular-nums">{p.lengthMm} × {p.widthMm}</td>

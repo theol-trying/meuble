@@ -21,8 +21,8 @@ export default defineConfig({
     locale: 'fr-FR',
     viewport: { width: 1440, height: 900 },
     channel: isCi ? undefined : process.env.PW_CHANNEL || 'chrome',
-    // WebGL logiciel : les machines de CI n'ont pas de carte graphique.
-    launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] },
+    // En CI, WebGL logiciel : ces machines n'ont pas de carte graphique. En local, celle du poste (bien plus rapide).
+    launchOptions: { args: isCi ? ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] : [] },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
@@ -38,6 +38,7 @@ export default defineConfig({
       UPSTASH_REDIS_REST_TOKEN: '',
       DATABASE_URL: '',
       DATA_FILE: path.resolve('test-results', 'e2e-kv.json'),
+      DATA_FILE_DURABLE: '1', // active la synchronisation des projets, comme en production
     },
   },
 });

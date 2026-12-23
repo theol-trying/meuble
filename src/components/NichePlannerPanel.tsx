@@ -25,26 +25,28 @@ export function NichePlannerPanel({ config, onChangeConfig, onSelectModule }: Ni
     usage: 'bibliotheque',
   }));
   const [plan, setPlan] = useState<NichePlan | null>(null);
-  const [applied, setApplied] = useState(false);
+  // Meuble obtenu : « Appliquer » se réactive dès qu'il est annulé ou modifié.
+  const [appliedConfig, setAppliedConfig] = useState<FurnitureConfig | null>(null);
+  const applied = appliedConfig !== null && config === appliedConfig;
 
   const update = (patch: Partial<NicheInput>) => {
     setInput((prev) => ({ ...prev, ...patch }));
     setPlan(null);
-    setApplied(false);
+    setAppliedConfig(null);
   };
 
   const propose = () => {
     setPlan(planNicheLayout(input, config));
-    setApplied(false);
+    setAppliedConfig(null);
   };
 
   const apply = () => {
     if (!plan) return;
     // Recalcul sur la configuration la plus récente (matériaux changés entre-temps), via l'historique.
-    const snapshot = input;
-    onChangeConfig((prev) => planNicheLayout(snapshot, prev).config);
-    onSelectModule(plan.config.modules[0].id);
-    setApplied(true);
+    const next = planNicheLayout(input, config).config;
+    onChangeConfig(() => next);
+    onSelectModule(next.modules[0].id);
+    setAppliedConfig(next);
   };
 
   const floorMods = plan ? plan.config.modules.filter((m) => m.level !== 'upper_wall') : [];

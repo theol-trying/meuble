@@ -31,10 +31,8 @@ services:
         value: https://meuble-3ii0.onrender.com
       - key: NODE_VERSION
         value: "24"
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
+    # Pas de réécriture /* → /index.html : l'application n'a qu'une page, et un fichier /assets disparu après
+    # une mise en ligne doit répondre 404 (sinon la page d'accueil serait gardée un an à sa place).
     # Mêmes en-têtes que le serveur Express (src/server/http.ts), l'API en plus dans connect-src.
     headers:
       - path: /*

@@ -76,12 +76,40 @@ export async function listWorkspaceProjects(store: KvStore, workspaceId: string,
   return Object.values(record.projects).sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
 }
 
-export async function upsertWorkspaceProject(
+/** Dernière écriture en cours par espace : chacune relit l'espace après la précédente. */
+const writeQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Écritures d'un même espace l'une après l'autre. Un espace est lu, modifié puis réécrit en entier : deux
+ * enregistrements simultanés se feraient perdre un projet. Un refus ne bloque pas la file.
+ */
+function inOrder<T>(workspaceId: string, job: () => Promise<T>): Promise<T> {
+  const previous = writeQueues.get(workspaceId) ?? Promise.resolve();
+  const run = previous.then(job, job);
+  const tail = run
+    .catch(() => undefined)
+    .then(() => {
+      if (writeQueues.get(workspaceId) === tail) writeQueues.delete(workspaceId);
+    });
+  writeQueues.set(workspaceId, tail);
+  return run;
+}
+
+/** Nombre d'espaces dont une écriture est en cours (tests). */
+export function pendingWorkspaceWrites(): number {
+  return writeQueues.size;
+}
+
+export function upsertWorkspaceProject(
   store: KvStore,
   workspaceId: string,
   key: string,
   rawProject: unknown,
 ): Promise<SavedProject> {
+  return inOrder(workspaceId, () => writeProject(store, workspaceId, key, rawProject));
+}
+
+async function writeProject(store: KvStore, workspaceId: string, key: string, rawProject: unknown): Promise<SavedProject> {
   const normalized = normalizeSavedProject(rawProject);
   if (!normalized || normalized.id.startsWith('preset-')) {
     throw new ApiError(400, 'Projet invalide');
@@ -143,12 +171,16 @@ async function saveWorkspace(store: KvStore, workspaceId: string, record: Worksp
   if (deltaBytes < 0) await store.incrBy(USAGE_KEY, deltaBytes);
 }
 
-export async function deleteWorkspaceProject(
+export function deleteWorkspaceProject(
   store: KvStore,
   workspaceId: string,
   key: string,
   projectId: string,
 ): Promise<boolean> {
+  return inOrder(workspaceId, () => removeProject(store, workspaceId, key, projectId));
+}
+
+async function removeProject(store: KvStore, workspaceId: string, key: string, projectId: string): Promise<boolean> {
   const record = await loadWorkspace(store, workspaceId, key);
   if (!record || !record.projects[projectId]) return false;
   const previousBytes = byteSize(record);

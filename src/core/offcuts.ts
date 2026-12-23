@@ -2,7 +2,7 @@
 // dans son navigateur. Le calepinage pose d'abord les pièces sur ce stock (bois déjà payé).
 import { isUsableOffcut } from './guillotine.ts';
 import { MATERIALS_CATALOG } from './materials.ts';
-import type { BoardLayout, MaterialId } from './types.ts';
+import type { BoardLayout, CutPiece, MaterialId } from './types.ts';
 
 export interface OffcutStockItem {
   id: string;
@@ -18,6 +18,8 @@ export interface OffcutStockState {
   /** Placer d'abord les pièces sur les chutes en stock. */
   useStock: boolean;
   items: OffcutStockItem[];
+  /** Empreinte du dernier projet dont les chutes ont été versées au stock (évite un double ajout). */
+  lastAdded?: string;
 }
 
 export const MAX_STOCK_ITEMS = 200;
@@ -61,7 +63,63 @@ export function normalizeOffcutStock(raw: unknown): OffcutStockState {
     ids.add(id);
     items.push({ id, materialId: materialId as MaterialId, thicknessMm, lengthMm, widthMm, qty });
   }
-  return { useStock, items };
+  const lastAdded = isRec(raw) && typeof raw.lastAdded === 'string' && /^[0-9a-f]{1,32}$/.test(raw.lastAdded) ? raw.lastAdded : null;
+  return lastAdded ? { useStock, items, lastAdded } : { useStock, items };
+}
+
+/** Empreinte courte des pièces d'un projet : la même tant que ses pièces ne changent pas, avec ou sans stock. */
+export function projectPiecesFingerprint(boards: BoardLayout[]): string {
+  const text = boards
+    .flatMap((b) => b.pieces.map((p) => `${p.uid}:${p.lengthMm}x${p.widthMm}:${p.materialId}:${p.thicknessMm}`))
+    .sort()
+    .join('|');
+  // FNV-1a sur deux graines : assez pour distinguer deux projets dans un navigateur.
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193) >>> 0;
+  }
+  return a.toString(16) + b.toString(16);
+}
+
+export interface CutListSplit {
+  /** Pièces à commander au fournisseur. */
+  toOrder: CutPiece[];
+  /** Pièces à débiter soi-même dans les chutes en stock. */
+  onStock: CutPiece[];
+}
+
+/**
+ * Sépare la liste de débit selon le calepinage : les pièces posées sur une chute en stock ne se
+ * commandent pas. Seule règle de partage, utilisée par le devis et par les bons de commande.
+ */
+export function splitCutListByStock(cutList: CutPiece[], boards: BoardLayout[]): CutListSplit {
+  const left = new Map<string, number>();
+  for (const b of boards) {
+    if (!b.fromStock) continue;
+    for (const p of b.pieces) left.set(p.code, (left.get(p.code) ?? 0) + 1);
+  }
+  if (left.size === 0) return { toOrder: cutList, onStock: [] };
+  const toOrder: CutPiece[] = [];
+  const onStock: CutPiece[] = [];
+  const part = (piece: CutPiece, qty: number): CutPiece =>
+    qty === piece.qty ? piece : { ...piece, qty, edgeBandingMeters: (piece.edgeBandingMeters * qty) / piece.qty };
+  for (const piece of cutList) {
+    const taken = Math.min(piece.qty, left.get(piece.code) ?? 0);
+    if (taken > 0) {
+      left.set(piece.code, (left.get(piece.code) ?? 0) - taken);
+      onStock.push(part(piece, taken));
+    }
+    if (taken < piece.qty) toOrder.push(part(piece, piece.qty - taken));
+  }
+  return { toOrder, onStock };
+}
+
+/** « M1-E ×2, M2-J » : pièces d'une liste, pour les messages et les bons. */
+export function listPieceCodes(pieces: CutPiece[]): string {
+  return pieces.map((p) => (p.qty > 1 ? `${p.code} ×${p.qty}` : p.code)).join(', ');
 }
 
 export interface ProjectOffcut {

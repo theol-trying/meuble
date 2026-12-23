@@ -27,7 +27,8 @@ import type {
   SupplierId,
   SupplierProfile,
 } from '../core/types';
-import type { SyncState } from '../hooks/useProjectLibrary';
+import { useBackdropClose } from '../hooks/useBackdropClose';
+import type { AdoptCodeResult, SyncState } from '../hooks/useProjectLibrary';
 
 // Commande groupée : fenêtre chargée seulement quand on l'ouvre.
 const GroupedOrderModal = lazy(() => import('./GroupedOrderModal').then((m) => ({ default: m.GroupedOrderModal })));
@@ -48,7 +49,7 @@ interface ProjectLibraryModalProps {
   syncState: SyncState;
   storageFull: boolean;
   workspaceCode: string | null;
-  onAdoptWorkspaceCode: (code: string) => boolean;
+  onAdoptWorkspaceCode: (code: string) => Promise<AdoptCodeResult>;
   onSyncNow: () => void;
   onLoadProject: (project: SavedProject) => void;
   onSaveProject: (params: {
@@ -67,6 +68,8 @@ interface ProjectLibraryModalProps {
   suppliers: Record<SupplierId, SupplierProfile>;
   /** Sens du fil de l'onglet calepinage (commande groupée). */
   grainLockByZone?: GrainLockByZone;
+  /** Des chutes en stock sont employées par le calepinage (la commande groupée les ignore). */
+  stockActive?: boolean;
 }
 
 const CATEGORY_LABELS: Record<'all' | ProjectCategory, string> = {
@@ -76,6 +79,14 @@ const CATEGORY_LABELS: Record<'all' | ProjectCategory, string> = {
   dressing: 'Dressing',
   buffet: 'Buffet',
   sur_mesure: 'Sur-mesure',
+};
+
+const ADOPT_MESSAGES: Record<AdoptCodeResult, string> = {
+  ok: 'Code accepté : les deux bibliothèques sont fusionnées.',
+  invalid: 'Code invalide : copiez-le en entier depuis l’autre appareil.',
+  refused: 'Code refusé par le serveur. Vos projets et votre code actuel sont conservés.',
+  empty: 'Aucun projet trouvé pour ce code. Vos projets et votre code actuel sont conservés.',
+  unreachable: 'Serveur injoignable, réessayez dans un instant. Votre code actuel est conservé.',
 };
 
 function formatDate(iso: string): string {
@@ -111,6 +122,7 @@ export function ProjectLibraryModal({
   onImportProjects,
   suppliers,
   grainLockByZone,
+  stockActive = false,
 }: ProjectLibraryModalProps) {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ProjectCategory>('all');
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -127,6 +139,8 @@ export function ProjectLibraryModal({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [codeDraft, setCodeDraft] = useState('');
+  const [codeBusy, setCodeBusy] = useState(false);
+  const backdrop = useBackdropClose(onClose);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Projets cochés pour une commande groupée (jamais les modèles de départ).
   const [groupSelection, setGroupSelection] = useState<ReadonlySet<string>>(() => new Set());
@@ -197,6 +211,15 @@ export function ProjectLibraryModal({
     if (window.confirm(`Supprimer définitivement « ${proj.name} » (${proj.variantLabel}) ?`)) {
       onDeleteProject(proj.id);
     }
+  };
+
+  const handleAdoptCode = async () => {
+    setCodeBusy(true);
+    setNotice('Vérification du code sur le serveur…');
+    const result = await onAdoptWorkspaceCode(codeDraft);
+    setCodeBusy(false);
+    setNotice(ADOPT_MESSAGES[result]);
+    if (result === 'ok') setCodeDraft('');
   };
 
   const handleImportFile = async (file: File | undefined) => {
@@ -276,7 +299,7 @@ export function ProjectLibraryModal({
           </div>
         </div>
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-          <span className="text-[10px] text-zinc-400">
+          <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
             {CATEGORY_LABELS[proj.category]}
             {!isPreset && ` · ${formatDate(proj.updatedAtIso)}`}
           </span>
@@ -318,9 +341,7 @@ export function ProjectLibraryModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="library-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdrop}
     >
       <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
@@ -612,12 +633,7 @@ export function ProjectLibraryModal({
                   className="flex flex-wrap items-center gap-2"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    setNotice(
-                      onAdoptWorkspaceCode(codeDraft)
-                        ? 'Code accepté : les deux bibliothèques sont fusionnées.'
-                        : 'Code invalide.',
-                    );
-                    setCodeDraft('');
+                    void handleAdoptCode();
                   }}
                 >
                   <input
@@ -630,7 +646,7 @@ export function ProjectLibraryModal({
                   />
                   <button
                     type="submit"
-                    disabled={!codeDraft.trim()}
+                    disabled={codeBusy || !codeDraft.trim()}
                     className="px-2.5 py-1 text-xs font-semibold bg-zinc-900 dark:bg-amber-600 text-white rounded-md cursor-pointer disabled:opacity-50"
                   >
                     Utiliser ce code
@@ -717,6 +733,7 @@ export function ProjectLibraryModal({
             defaultSupplierId={currentConfig.selectedSupplier}
             kerfMm={currentConfig.sawKerfMm}
             grainLockByZone={grainLockByZone}
+            stockIgnored={stockActive}
             onClose={() => setGroupedOpen(false)}
           />
         </Suspense>

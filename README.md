@@ -63,6 +63,7 @@ Node 22.18 ou plus récent (le serveur exécute directement le TypeScript).
 npm install
 npm run dev        # http://localhost:3000
 npm run check      # types + tests + build
+npm run test:e2e   # parcours dans un vrai navigateur (après npm run build)
 ```
 
 ## Organisation du code
@@ -75,7 +76,9 @@ npm run check      # types + tests + build
 | `src/components/`, `src/three/` | Interface et scène 3D (chargées à la demande) |
 | `src/server/` | API Express (`app.ts`), stockage, espaces anonymes |
 
-Les tests (`*.test.ts`, lancés par `node --test`) couvrent le moteur, les exports, la validation, le partage et l'API HTTP ; l'intégration continue GitHub les exécute à chaque push avec la vérification des types et le build.
+Les tests (`*.test.ts`, lancés par `node --test`) couvrent le moteur, les exports, la validation, le partage et l'API HTTP ; l'intégration continue GitHub les exécute à chaque push sur `main` avec la vérification des types et le build.
+
+`e2e/` contient les parcours Playwright, joués sur la version de production : vue 3D, calepinage à la souris, dossier ZIP, impression, export 3D, liens de partage, projets et deux onglets, thèmes, téléphone. En local, ils utilisent le Chrome installé (`PW_CHANNEL=msedge` pour Edge) ; en CI, le Chromium de Playwright.
 
 ## Déploiement sur Render (via GitHub)
 
@@ -84,7 +87,7 @@ Service web (API + application), créé depuis le tableau de bord :
 - **Build Command** : `npm ci --include=dev && npm run build`
 - **Start Command** : `npm start`
 - **Health Check Path** : `/api/health`
-- **Variable** `CORS_ORIGINS` : adresse du site statique ci-dessous (voir étape 4).
+- **Variable** `CORS_ORIGINS` : adresse du site statique ci-dessous (voir étape 3).
 
 Sur l'offre gratuite, ce service s'endort après 15 minutes sans visite : la première ouverture attend alors 30 à 50 s. Il continue de servir l'application (les anciens liens restent valides), mais l'adresse à diffuser est celle du site statique.
 
@@ -99,8 +102,7 @@ Le site statique est servi par le CDN de Render : il ne s'endort jamais et l'app
    - **Publish Directory** : `dist`
    - **Environment Variables** : `VITE_API_URL` = `https://meuble-3ii0.onrender.com` (adresse du service web, sans barre finale) et `NODE_VERSION` = `24`.
    - **Deploy Static Site**.
-2. **Réécriture** (menu du site → **Redirects/Rewrites** → **Add Rule**) : Source `/*`, Destination `/index.html`, Action **Rewrite**. Les fichiers existants (`/assets/…`) restent servis tels quels.
-3. **En-têtes** (menu du site → **Headers** → **Add Header**), mêmes protections que le serveur Express (`src/server/http.ts`) :
+2. **En-têtes** (menu du site → **Headers** → **Add Header**), mêmes protections que le serveur Express (`src/server/http.ts`) :
 
    | Path | Name | Value |
    |---|---|---|
@@ -113,11 +115,12 @@ Le site statique est servi par le CDN de Render : il ne s'endort jamais et l'app
    | `/` | `Cache-Control` | `no-cache` |
    | `/index.html` | `Cache-Control` | `no-cache` |
 
-4. **Autoriser le site statique sur l'API** : service web `meuble-3ii0` → **Environment** → **Add Environment Variable** : `CORS_ORIGINS` = adresse exacte du site statique, par exemple `https://atelier-modul-3d-statique.onrender.com` (avec `https://`, sans barre finale ; plusieurs adresses séparées par des virgules) → **Save, rebuild, and deploy**.
-5. **Vérifier** : ouvrir l'adresse du site statique, puis **Mes projets** : « Connexion au serveur… » puis « Sauvegardés sur le serveur ». Un lien de partage créé depuis le site statique commence par son adresse.
+3. **Autoriser le site statique sur l'API** : service web `meuble-3ii0` → **Environment** → **Add Environment Variable** : `CORS_ORIGINS` = adresse exacte du site statique, par exemple `https://atelier-modul-3d-statique.onrender.com` (avec `https://`, sans barre finale ; plusieurs adresses séparées par des virgules) → **Save, rebuild, and deploy**.
+4. **Vérifier** : ouvrir l'adresse du site statique, puis **Mes projets** : « Connexion au serveur… » puis « Sauvegardés sur le serveur ». Un lien de partage créé depuis le site statique commence par son adresse.
 
 À savoir :
 
+- Aucune règle de réécriture (**Redirects/Rewrites**) n'est nécessaire : l'application n'a qu'une page. Une règle `/*` → `/index.html` ferait garder la page d'accueil en cache à la place d'un fichier disparu.
 - `VITE_API_URL` est lue au moment du build : après l'avoir modifiée, relancer un déploiement du site statique (**Manual Deploy** → **Deploy latest commit**). Elle ne doit pas être définie sur le service web, qui appelle sa propre API.
 - Si la CSP de `src/server/http.ts` change, reporter la même modification dans les en-têtes du site statique (le test `render.yaml` de `src/server/app.test.ts` vérifie la copie du fichier).
 - Les projets enregistrés dans le navigateur sont propres à chaque adresse : pour les retrouver sur le site statique, recopier le **code de synchronisation** de la bibliothèque (sauvegarde serveur active) ou passer par **Exporter** / **Importer** (`.json`).

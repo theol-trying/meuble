@@ -33,6 +33,18 @@ interface WorkspaceCredentials {
   key: string;
 }
 
+/** Suite donnée à un code recopié d'un autre appareil. */
+export type AdoptCodeResult = 'ok' | 'invalid' | 'refused' | 'empty' | 'unreachable';
+
+/** Refus explicite du serveur (code HTTP connu), à distinguer d'un serveur injoignable. */
+class ApiStatusError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /** Temps laissé au serveur endormi pour se réveiller avant d'annoncer un échec. */
 const WAKE_BUDGET_MS = 90_000;
 const UNREACHABLE_MESSAGE = 'serveur injoignable pour le moment, réessayez dans un instant';
@@ -89,7 +101,10 @@ async function api<T>(path: string, creds: WorkspaceCredentials, init: RequestIn
   const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
   // Réponse non JSON (page d'attente de l'hébergeur) : jamais prise pour un succès.
   if (!res.ok || body === null) {
-    throw new Error(body?.error || (isWakingResponse(res) ? UNREACHABLE_MESSAGE : `Erreur serveur (${res.status})`));
+    throw new ApiStatusError(
+      res.status,
+      body?.error || (isWakingResponse(res) ? UNREACHABLE_MESSAGE : `Erreur serveur (${res.status})`),
+    );
   }
   return body;
 }
@@ -143,7 +158,13 @@ export function useProjectLibrary(health: ServerHealth) {
   const [syncState, setSyncState] = useState<SyncState>({ kind: 'local' });
   const [storageFull, setStorageFull] = useState(false);
   const [workspace, setWorkspace] = useState<WorkspaceCredentials | null>(loadWorkspace);
+  // Toujours l'espace courant, même entre deux rendus : un seul espace est créé, quoi qu'il arrive.
+  const workspaceRef = useRef(workspace);
   const deletedIds = useRef<Set<string>>(loadDeletedIds());
+  /** Suppressions de la session : une synchronisation déjà en cours ne doit pas les faire revenir. */
+  const removedIds = useRef<Set<string>>(new Set());
+  /** Liste reçue d'un autre onglet, qui l'a déjà écrite. */
+  const fromOtherTab = useRef<SavedProject[] | null>(null);
   const syncEnabled = health.reachable && health.durable;
 
   const activeProfile = useMemo(
@@ -152,8 +173,20 @@ export function useProjectLibrary(health: ServerHealth) {
   );
 
   useEffect(() => {
+    if (projects === fromOtherTab.current) return;
     setStorageFull(!writeJson(STORAGE_KEYS.projects, projects));
   }, [projects]);
+
+  // Deux onglets ouverts : sans cette relecture, le dernier qui enregistre effacerait les projets de l'autre.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEYS.projects) return;
+      fromOtherTab.current = loadProjects();
+      setProjects(fromOtherTab.current);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     writeJson(STORAGE_KEYS.profiles, profiles);
@@ -163,12 +196,14 @@ export function useProjectLibrary(health: ServerHealth) {
   const persistDeleted = () => writeJson(STORAGE_KEYS.deletedProjects, [...deletedIds.current]);
 
   const ensureWorkspace = useCallback((): WorkspaceCredentials => {
-    if (workspace) return workspace;
-    const creds = { id: randomHexId(16), key: randomToken(32) };
+    if (workspaceRef.current) return workspaceRef.current;
+    // Un autre onglet a pu créer l'espace entre-temps.
+    const creds = loadWorkspace() ?? { id: randomHexId(16), key: randomToken(32) };
     writeJson(STORAGE_KEYS.workspace, creds);
+    workspaceRef.current = creds;
     setWorkspace(creds);
     return creds;
-  }, [workspace]);
+  }, []);
 
   const showWaking = useCallback(() => setSyncState({ kind: 'connecting' }), []);
 
@@ -210,9 +245,15 @@ export function useProjectLibrary(health: ServerHealth) {
       const remote = (Array.isArray(remoteRaw) ? remoteRaw : [])
         .map(normalizeSavedProject)
         .filter((p): p is SavedProject => p !== null);
-      const { merged, toUpload } = mergeProjects(projectsRef.current, remote, deletedIds.current);
-      for (const p of toUpload) await pushProject(p);
-      setProjects(merged);
+      // La fusion s'affiche avant les envois et part de la liste du moment : ce qui est enregistré ou
+      // supprimé pendant la synchronisation n'est jamais écrasé par une copie périmée.
+      const hidden = new Set([...deletedIds.current, ...removedIds.current]);
+      const { toUpload } = mergeProjects(projectsRef.current, remote, hidden);
+      setProjects((prev) => mergeProjects(prev, remote, hidden).merged);
+      for (const { id } of toUpload) {
+        const current = projectsRef.current.find((p) => p.id === id);
+        if (current && !removedIds.current.has(id)) await pushProject(current);
+      }
       setSyncState({ kind: 'synced', atIso: new Date().toISOString() });
     } catch (err) {
       setSyncState({ kind: 'error', message: err instanceof Error ? err.message : 'Synchronisation impossible' });
@@ -221,12 +262,18 @@ export function useProjectLibrary(health: ServerHealth) {
 
   // Synchronisation au chargement (et quand le serveur se révèle durable), puis à chaque changement d'espace.
   useEffect(() => {
-    if (syncEnabled) void syncNow();
-  }, [syncEnabled, workspace?.id]);
+    if (!syncEnabled) return;
+    if (!workspace) {
+      ensureWorkspace(); // le nouvel espace relance cet effet : une seule synchronisation
+      return;
+    }
+    void syncNow();
+  }, [syncEnabled, workspace?.id, workspace?.key]);
 
   const saveProject = useCallback(
     (project: SavedProject) => {
       deletedIds.current.delete(project.id);
+      removedIds.current.delete(project.id);
       persistDeleted();
       setProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)]);
       if (!syncEnabled) return;
@@ -242,6 +289,7 @@ export function useProjectLibrary(health: ServerHealth) {
 
   const deleteProject = useCallback(
     (id: string) => {
+      removedIds.current.add(id);
       setProjects((prev) => prev.filter((p) => p.id !== id));
       // Espace déjà synchronisé mais serveur pas encore joint (réveil) : suppression rejouée à la synchronisation.
       if (!syncEnabled && !workspace) return;
@@ -275,11 +323,19 @@ export function useProjectLibrary(health: ServerHealth) {
           ? (parsed as { projects: unknown[] }).projects
           : [parsed];
       const valid = list.map(normalizeSavedProject).filter((p): p is SavedProject => p !== null && !p.id.startsWith('preset-'));
-      const next = mergeProjects(valid, projectsRef.current, new Set()).merged;
-      setProjects(next);
+      for (const p of valid) {
+        removedIds.current.delete(p.id);
+        deletedIds.current.delete(p.id);
+      }
+      persistDeleted();
+      setProjects((prev) => mergeProjects(valid, prev, new Set()).merged);
       if (syncEnabled && valid.length > 0) {
         setSyncState({ kind: 'syncing' });
-        Promise.all(valid.map((p) => pushProject(p)))
+        // Un envoi à la fois : le serveur limite le nombre d'écritures par minute.
+        const pushAll = async () => {
+          for (const p of valid) await pushProject(p);
+        };
+        pushAll()
           .then(() => setSyncState({ kind: 'synced', atIso: new Date().toISOString() }))
           .catch((err: unknown) =>
             setSyncState({ kind: 'error', message: err instanceof Error ? err.message : 'Envoi impossible' }),
@@ -313,13 +369,22 @@ export function useProjectLibrary(health: ServerHealth) {
   /** Code à recopier sur un autre appareil pour y retrouver les mêmes projets. */
   const workspaceCode = syncEnabled && workspace ? `${workspace.id}.${workspace.key}` : null;
 
-  const adoptWorkspaceCode = useCallback((code: string): boolean => {
+  /** Remplace l'espace par celui d'un autre appareil, une fois le code vérifié par le serveur. */
+  const adoptWorkspaceCode = useCallback(async (code: string): Promise<AdoptCodeResult> => {
     const m = WORKSPACE_CODE_RE.exec(code.trim());
-    if (!m) return false;
+    if (!m) return 'invalid';
     const creds = { id: m[1], key: m[2] };
+    try {
+      const { projects: remote } = await api<{ projects: unknown[] }>(`/api/workspaces/${creds.id}/projects`, creds);
+      // Le serveur répond une liste vide pour un identifiant inconnu : code mal recopié ou espace vide.
+      if (!Array.isArray(remote) || remote.length === 0) return 'empty';
+    } catch (err) {
+      return err instanceof ApiStatusError && [400, 401, 403, 404].includes(err.status) ? 'refused' : 'unreachable';
+    }
     writeJson(STORAGE_KEYS.workspace, creds);
+    workspaceRef.current = creds;
     setWorkspace(creds); // l'effet de synchronisation fusionne alors les deux bibliothèques
-    return true;
+    return 'ok';
   }, []);
 
   // Premier contact avec un serveur peut-être endormi : « connexion au serveur… » plutôt que « navigateur uniquement ».

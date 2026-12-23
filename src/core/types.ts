@@ -266,6 +266,8 @@ export interface CutPiece {
   hingeSide?: 'left' | 'right' | 'bottom';
   /** Joues : perçages de la face intérieure (taquets, jonctions). */
   cheek?: CheekMachining;
+  /** Façade à débiter d'un seul tenant avec ses voisines ; absent : réglage du projet (commande groupée). */
+  continuousGrain?: boolean;
   note: string;
 }
 
@@ -415,8 +417,10 @@ export interface BoardLayout {
   zones?: Array<'visible' | 'front' | 'hidden'>;
   /** Chute du stock de l'utilisateur : déjà payée, hors devis. */
   fromStock?: boolean;
-  /** Chutes réutilisables restant après débit (au moins 250 × 80 mm). */
+  /** Chutes réutilisables restant après débit (au moins 250 × 80 mm) ; aucune en découpe à la cote. */
   offcuts?: BoardOffcut[];
+  /** false : pièces imbriquées sans coupe traversante possible (plan modifié à la main). */
+  guillotineFeasible?: boolean;
   materialId: MaterialId;
   materialName: string;
   boardLengthMm: number;

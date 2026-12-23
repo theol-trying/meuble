@@ -6,6 +6,8 @@ import {
   computeStructuralChecks,
 } from '../core/engine';
 import { MATERIALS_CATALOG } from '../core/materials';
+import { computeInteractiveNesting, type NestingOptions } from '../core/nesting';
+import type { OffcutStockItem } from '../core/offcuts';
 import { STARTER_PROJECT_PRESETS } from '../core/presets';
 import type {
   CostBreakdown,
@@ -14,6 +16,7 @@ import type {
   SupplierHardwareTariff,
   SupplierProfile,
 } from '../core/types';
+import { useBackdropClose } from '../hooks/useBackdropClose';
 
 interface VariantComparatorModalProps {
   open: boolean;
@@ -22,6 +25,9 @@ interface VariantComparatorModalProps {
   costA: CostBreakdown;
   supplier: SupplierProfile;
   hardwareTariff?: SupplierHardwareTariff;
+  /** Mêmes règles de calepinage que la variante A : fil et chutes en stock. */
+  grainLockByZone: NestingOptions['grainLockByZone'];
+  offcutStock?: OffcutStockItem[];
   onApplyVariantB: (nextConfig: FurnitureConfig) => void;
   readOnly?: boolean;
 }
@@ -40,6 +46,8 @@ export function VariantComparatorModal({
   costA,
   supplier,
   hardwareTariff,
+  grainLockByZone,
+  offcutStock,
   onApplyVariantB,
   readOnly = false,
 }: VariantComparatorModalProps) {
@@ -101,11 +109,14 @@ export function VariantComparatorModal({
 
   const metricsB = useMemo(() => {
     const cuts = buildCutList(variantBConfig);
-    const cost = calculateProjectCost(variantBConfig, cuts, supplier, hardwareTariff);
+    const boards = computeInteractiveNesting(variantBConfig, cuts, supplier, { grainLockByZone, overrides: {}, offcutStock });
+    const cost = calculateProjectCost(variantBConfig, cuts, supplier, hardwareTariff, boards);
     const checks = computeStructuralChecks(variantBConfig);
     const maxSag = Math.max(0, ...checks.map((c) => c.estimatedSagMm));
     return { cost, maxSag };
-  }, [variantBConfig, supplier, hardwareTariff]);
+  }, [variantBConfig, supplier, hardwareTariff, grainLockByZone, offcutStock]);
+
+  const backdrop = useBackdropClose(onClose);
 
   if (!open) return null;
 
@@ -183,9 +194,7 @@ export function VariantComparatorModal({
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose();
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdrop}
       className="fixed inset-0 z-50 bg-zinc-950/60 flex items-center justify-center p-4"
     >
       <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl max-w-3xl w-full p-5 sm:p-6 space-y-5 shadow-xl max-h-[90vh] overflow-y-auto">

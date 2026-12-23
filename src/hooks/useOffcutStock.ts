@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyProjectToStock,
   MAX_STOCK_ITEMS,
   MAX_STOCK_QTY,
   normalizeOffcutStock,
+  projectPiecesFingerprint,
   type OffcutStockItem,
   type OffcutStockState,
 } from '../core/offcuts';
@@ -29,9 +30,23 @@ export function useOffcutStock() {
   const [stock, setStock] = useState<OffcutStockState>(() =>
     normalizeOffcutStock(readJson(STORAGE_KEYS.offcutStock)),
   );
+  /** Stock reçu d'un autre onglet, qui l'a déjà écrit. */
+  const fromOtherTab = useRef<OffcutStockState | null>(null);
   useEffect(() => {
+    if (stock === fromOtherTab.current) return;
     writeJson(STORAGE_KEYS.offcutStock, stock);
   }, [stock]);
+
+  // Stock modifié dans un autre onglet : repris ici, sinon le prochain changement l'effacerait.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEYS.offcutStock) return;
+      fromOtherTab.current = normalizeOffcutStock(readJson(STORAGE_KEYS.offcutStock));
+      setStock(fromOtherTab.current);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   /** Chutes proposées au calepinage (aucune si l'utilisateur a désactivé leur emploi). */
   const activeItems = useMemo(() => (stock.useStock ? stock.items : NO_STOCK), [stock]);
@@ -70,6 +85,7 @@ export function useOffcutStock() {
     setStock((prev) => ({
       useStock: false,
       items: applyProjectToStock(prev.items, boards, () => `chute-${randomHexId(6)}`),
+      lastAdded: projectPiecesFingerprint(boards),
     }));
   }, []);
 

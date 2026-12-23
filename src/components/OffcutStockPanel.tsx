@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
 import { PackagePlus, Plus, Scissors, Trash2 } from 'lucide-react';
 import { MATERIALS_CATALOG } from '../core/materials';
-import { collectProjectOffcuts } from '../core/offcuts';
+import { collectProjectOffcuts, projectPiecesFingerprint } from '../core/offcuts';
 import type { BoardLayout, MaterialId } from '../core/types';
 import type { OffcutStockController } from '../hooks/useOffcutStock';
 
 interface OffcutStockPanelProps {
   controller: OffcutStockController;
   boards: BoardLayout[];
+  /** Fournisseur à la cote : les chutes de ses panneaux ne reviennent pas à l'atelier. */
+  cutToSize?: boolean;
 }
 
 const MATERIAL_OPTIONS = Object.values(MATERIALS_CATALOG);
@@ -15,20 +17,49 @@ const MATERIAL_OPTIONS = Object.values(MATERIALS_CATALOG);
 const inputClass =
   'px-1.5 py-1 text-right font-mono border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded text-xs';
 
+/**
+ * Champ de cote : le texte saisi reste tel quel pendant la frappe (effacer puis retaper ne fait pas « 1 »),
+ * la valeur n'est enregistrée que si elle est valide ; à la sortie, la valeur enregistrée est réaffichée.
+ */
+function DimensionField({
+  value,
+  label,
+  className,
+  onCommit,
+}: {
+  value: number;
+  label?: string;
+  className: string;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      min={1}
+      aria-label={label}
+      value={draft ?? value}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value.trim() !== '' && Number.isFinite(n) && n >= 1) onCommit(n);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') setDraft(null);
+      }}
+      className={className}
+    />
+  );
+}
+
 /** « Mes chutes en stock » : liste modifiable, gardée dans le navigateur, et chutes du projet à y verser. */
-export function OffcutStockPanel({ controller, boards }: OffcutStockPanelProps) {
+export function OffcutStockPanel({ controller, boards, cutToSize = false }: OffcutStockPanelProps) {
   const { stock, setUseStock, addItem, updateItem, removeItem, addProjectOffcuts } = controller;
   const projectOffcuts = useMemo(() => collectProjectOffcuts(boards), [boards]);
   // Même projet tant que ses pièces ne changent pas (activer ou non le stock ne compte pas).
-  const projectSignature = useMemo(
-    () =>
-      boards
-        .flatMap((b) => b.pieces.map((p) => `${p.uid}:${p.lengthMm}x${p.widthMm}:${p.materialId}:${p.thicknessMm}`))
-        .sort()
-        .join('|'),
-    [boards],
-  );
-  const [addedSignature, setAddedSignature] = useState<string | null>(null);
+  const projectSignature = useMemo(() => projectPiecesFingerprint(boards), [boards]);
+  const usesStock = boards.some((b) => b.fromStock);
   const [draft, setDraft] = useState<{ materialId: MaterialId; thicknessMm: number; lengthMm: number; widthMm: number; qty: number }>(
     () => {
       const materialId = boards[0]?.materialId ?? 'contreplaque_bouleau';
@@ -36,7 +67,7 @@ export function OffcutStockPanel({ controller, boards }: OffcutStockPanelProps) 
     },
   );
   const offcutCount = projectOffcuts.reduce((a, o) => a + o.qty, 0);
-  const justAdded = addedSignature === projectSignature;
+  const justAdded = stock.lastAdded === projectSignature;
 
   return (
     <div
@@ -94,42 +125,34 @@ export function OffcutStockPanel({ controller, boards }: OffcutStockPanelProps) 
                     </select>
                   </td>
                   <td className="py-1 pr-2">
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label="Épaisseur de la chute en mm"
+                    <DimensionField
+                      label="Épaisseur de la chute en mm"
                       value={it.thicknessMm}
-                      onChange={(e) => updateItem(it.id, 'thicknessMm', Number(e.target.value))}
+                      onCommit={(v) => updateItem(it.id, 'thicknessMm', v)}
                       className={`w-16 ${inputClass}`}
                     />
                   </td>
                   <td className="py-1 pr-2">
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label="Longueur de la chute en mm"
+                    <DimensionField
+                      label="Longueur de la chute en mm"
                       value={it.lengthMm}
-                      onChange={(e) => updateItem(it.id, 'lengthMm', Number(e.target.value))}
+                      onCommit={(v) => updateItem(it.id, 'lengthMm', v)}
                       className={`w-20 ${inputClass}`}
                     />
                   </td>
                   <td className="py-1 pr-2">
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label="Largeur de la chute en mm"
+                    <DimensionField
+                      label="Largeur de la chute en mm"
                       value={it.widthMm}
-                      onChange={(e) => updateItem(it.id, 'widthMm', Number(e.target.value))}
+                      onCommit={(v) => updateItem(it.id, 'widthMm', v)}
                       className={`w-20 ${inputClass}`}
                     />
                   </td>
                   <td className="py-1 pr-2">
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label="Quantité de chutes"
+                    <DimensionField
+                      label="Quantité de chutes"
                       value={it.qty}
-                      onChange={(e) => updateItem(it.id, 'qty', Number(e.target.value))}
+                      onCommit={(v) => updateItem(it.id, 'qty', v)}
                       className={`w-14 ${inputClass}`}
                     />
                   </td>
@@ -178,11 +201,9 @@ export function OffcutStockPanel({ controller, boards }: OffcutStockPanelProps) 
         ).map(([key, label, width]) => (
           <label key={key} className="flex flex-col gap-0.5">
             <span className="text-[11px] text-zinc-500">{label}</span>
-            <input
-              type="number"
-              min={1}
+            <DimensionField
               value={draft[key]}
-              onChange={(e) => setDraft((d) => ({ ...d, [key]: Number(e.target.value) }))}
+              onCommit={(v) => setDraft((d) => ({ ...d, [key]: v }))}
               className={`${width} ${inputClass}`}
             />
           </label>
@@ -215,26 +236,40 @@ export function OffcutStockPanel({ controller, boards }: OffcutStockPanelProps) 
             ))}
           </ul>
         ) : (
-          <p className="text-[11px] text-zinc-500">Aucune chute réutilisable sur ce calepinage.</p>
+          <p className="text-[11px] text-zinc-500">
+            {cutToSize
+              ? 'Découpe à la cote : les chutes des panneaux restent chez le fournisseur.'
+              : 'Aucune chute réutilisable sur ce calepinage.'}
+          </p>
         )}
         <button
           type="button"
-          disabled={projectOffcuts.length === 0 || justAdded}
-          onClick={() => {
-            addProjectOffcuts(boards);
-            setAddedSignature(projectSignature);
-          }}
+          disabled={(projectOffcuts.length === 0 && !usesStock) || justAdded}
+          onClick={() => addProjectOffcuts(boards)}
           data-testid="btn-add-project-offcuts"
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 text-white hover:bg-emerald-600 disabled:opacity-50 cursor-pointer disabled:cursor-default"
         >
           <PackagePlus className="w-3.5 h-3.5" />
-          <span>{justAdded ? 'Chutes ajoutées au stock' : 'Ajouter les chutes de ce projet à mon stock'}</span>
+          <span>
+            {justAdded
+              ? 'Stock mis à jour'
+              : projectOffcuts.length > 0
+                ? 'Ajouter les chutes de ce projet à mon stock'
+                : 'Retirer du stock les chutes utilisées'}
+          </span>
         </button>
         {justAdded ? (
           <p className="text-[11px] text-emerald-800 dark:text-emerald-300" role="status">
-            Ajoutées. Les chutes du stock utilisées par ce projet en ont été retirées, et « Placer d’abord les pièces sur
-            mes chutes » est désactivé pour ne pas recalculer ce projet avec ses propres chutes : réactivez-le pour le
-            prochain.
+            Fait : les chutes de ce projet sont dans votre stock et celles qu’il a utilisées en sont sorties. « Placer
+            d’abord les pièces sur mes chutes » a été désactivé pour ne pas recalculer ce projet avec ses propres chutes :
+            réactivez-le pour le prochain.{' '}
+            <button
+              type="button"
+              onClick={() => addProjectOffcuts(boards)}
+              className="underline font-semibold cursor-pointer"
+            >
+              Meuble débité une seconde fois : ajouter encore
+            </button>
           </p>
         ) : (
           <p className="text-[11px] text-zinc-500">

@@ -10,6 +10,7 @@ import {
 } from '../core/groupedOrder';
 import { createZipArchive } from '../core/zipExport';
 import type { SavedProject, SupplierId, SupplierProfile } from '../core/types';
+import { useBackdropClose } from '../hooks/useBackdropClose';
 import { triggerBlobDownload } from '../lib/browserStorage';
 
 interface GroupedOrderModalProps {
@@ -20,6 +21,8 @@ interface GroupedOrderModalProps {
   /** Trait de scie du projet ouvert, commun à toute la commande. */
   kerfMm: number;
   grainLockByZone?: GrainLockByZone;
+  /** L'utilisateur a des chutes en stock actives : la commande groupée ne les prend pas en compte. */
+  stockIgnored?: boolean;
   onClose: () => void;
 }
 
@@ -48,6 +51,7 @@ export function GroupedOrderModal({
   defaultSupplierId,
   kerfMm,
   grainLockByZone,
+  stockIgnored = false,
   onClose,
 }: GroupedOrderModalProps) {
   const supplierIds = Object.keys(suppliers) as SupplierId[];
@@ -60,6 +64,7 @@ export function GroupedOrderModal({
     [projects, supplier, kerfMm, grainLockByZone],
   );
 
+  const backdrop = useBackdropClose(onClose);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
@@ -151,9 +156,7 @@ export function GroupedOrderModal({
       aria-modal="true"
       aria-labelledby="grouped-order-title"
       aria-describedby="grouped-order-desc"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdrop}
     >
       <div
         ref={panelRef}
@@ -237,7 +240,9 @@ export function GroupedOrderModal({
               <div className="text-lg font-bold text-zinc-950 dark:text-zinc-50">{saving === 0 ? 'Aucune' : eur(saving)}</div>
               <div className="text-[11px] text-zinc-600 dark:text-zinc-300">
                 {saving < 0
-                  ? 'Le regroupement coûte un peu plus : les coupes gratuites ne comptent qu’une fois par commande.'
+                  ? supplier.freeCutsThreshold > 0
+                    ? 'Le regroupement coûte un peu plus : les coupes gratuites ne comptent qu’une fois par commande.'
+                    : 'Le regroupement coûte un peu plus : davantage de coupes pour ces panneaux.'
                   : order.cutToSize
                     ? 'Prix à la pièce : regrouper économise surtout la livraison.'
                     : `${order.mixedBoardsCount} panneau${order.mixedBoardsCount > 1 ? 'x' : ''} partagé${order.mixedBoardsCount > 1 ? 's' : ''} entre plusieurs meubles.`}
@@ -251,6 +256,13 @@ export function GroupedOrderModal({
                 Livraison : une seule ({eur(order.deliveryEur)}) au lieu de {order.projects.length}, soit{' '}
                 {eur(order.deliverySavedEur)} de moins si vous vous faites livrer (hors totaux).
               </span>
+            </p>
+          )}
+
+          {stockIgnored && (
+            <p className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+              Vos chutes en stock ne sont pas prises en compte dans la commande groupée : panneaux et prix sont calculés
+              sans elles.
             </p>
           )}
 

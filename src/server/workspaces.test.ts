@@ -12,6 +12,7 @@ import {
   MAX_SHARE_BYTES_PER_DAY,
   MAX_TOTAL_WORKSPACE_BYTES,
   MAX_WORKSPACE_BYTES,
+  pendingWorkspaceWrites,
   SHARE_TTL_DAYS,
   upsertWorkspaceProject,
 } from './workspaces.ts';
@@ -164,4 +165,28 @@ test('partages : durée de vie, quota quotidien, expiration', async () => {
   await store.set(`share:expired12345`, { ...snap, shareId: 'expired12345', expiresAtIso: '2020-01-01T00:00:00.000Z' });
   assert.equal(await getShare(store, 'expired12345'), null);
   assert.equal(await store.get(`share:expired12345`), null);
+});
+
+test('enregistrements simultanés dans un même espace : aucun projet perdu, un refus ne bloque pas la suite', async () => {
+  const memory = createMemoryStore();
+  // Lecture lente, comme une base distante : sans file, chaque écriture repartirait du même état.
+  const store = {
+    ...memory,
+    get: async <T>(key: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      return memory.get<T>(key);
+    },
+  } as typeof memory;
+  const at = '2026-12-03T10:00:00.000Z';
+  const jobs: Array<Promise<unknown>> = Array.from({ length: 10 }, (_, i) =>
+    upsertWorkspaceProject(store, WS, KEY, project(`proj-${i}`, at)),
+  );
+  const refused = upsertWorkspaceProject(store, WS, OTHER_KEY, project('intrus', at));
+  jobs.push(deleteWorkspaceProject(store, WS, KEY, 'proj-0'), deleteWorkspaceProject(store, WS, KEY, 'proj-1'));
+  await assert.rejects(refused, (e: unknown) => e instanceof ApiError && e.status === 403);
+  await Promise.all(jobs);
+  const ids = (await listWorkspaceProjects(store, WS, KEY)).map((p) => p.id).sort();
+  assert.deepEqual(ids, Array.from({ length: 8 }, (_, i) => `proj-${i + 2}`));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(pendingWorkspaceWrites(), 0);
 });

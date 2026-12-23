@@ -1,5 +1,6 @@
 import type { CostBreakdown, CutPiece, FurnitureConfig } from './types.ts';
 import { csvCell, escapeHtml, plainField } from './escape.ts';
+import { listPieceCodes } from './offcuts.ts';
 
 export type OrderAssistantTarget = 'ilicut' | 'tosize' | 'boutique_bois' | 'gsb_counter';
 
@@ -43,18 +44,36 @@ export function formatForBoutiqueDuBois(cutList: CutPiece[], config: FurnitureCo
   return [header, ...rows].join('\n');
 }
 
+/**
+ * Bon de comptoir. `cutList` : pièces à commander seulement ; `onStock` : pièces que l'utilisateur débite
+ * lui-même dans ses chutes, rappelées pour mémoire. `continuousGrainCodes` : façades à garder d'un seul tenant.
+ */
 export function formatForGsbCounterHtml(
   config: FurnitureConfig,
   cutList: CutPiece[],
   cost: CostBreakdown,
   supplierName: string,
+  onStock: CutPiece[] = [],
+  continuousGrainCodes: ReadonlySet<string> = new Set(),
 ): string {
   const totalPieces = cutList.reduce((acc, p) => acc + p.qty, 0);
+  const onStockQty = onStock.reduce((acc, p) => acc + p.qty, 0);
+  const onStockHtml =
+    onStockQty > 0
+      ? `
+  <p style="margin-top:14px;padding:8px 12px;border:1px solid #a7f3d0;background:#ecfdf5;border-radius:8px;font-size:12px;"><strong>À ne pas couper</strong> : ${onStockQty} pièce${onStockQty > 1 ? 's' : ''} déjà prévue${onStockQty > 1 ? 's' : ''} dans les chutes du client — ${escapeHtml(listPieceCodes(onStock))}.</p>`
+      : '';
+  const grainRows = cutList.filter((p) => continuousGrainCodes.has(p.code));
+  const grainHtml =
+    grainRows.length > 0
+      ? `
+  <p style="margin-top:14px;font-size:12px;"><strong>≋ Veinage continu</strong> : débiter d'un seul tenant, côte à côte et dans l'ordre — ${escapeHtml(listPieceCodes(grainRows))}.</p>`
+      : '';
   const rowsHtml = cutList
     .map(
       (p) => `
       <tr>
-        <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;font-weight:bold;">${escapeHtml(p.code)}</td>
+        <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;font-weight:bold;">${escapeHtml(p.code)}${continuousGrainCodes.has(p.code) ? ' ≋' : ''}</td>
         <td style="padding:6px 8px;border:1px solid #d4d4d8;">${escapeHtml(p.partName)}<br/><small style="color:#71717a;">${escapeHtml(p.moduleName)}</small></td>
         <td style="padding:6px 8px;border:1px solid #d4d4d8;">${escapeHtml(p.materialName)} (${p.thicknessMm} mm)</td>
         <td style="padding:6px 8px;border:1px solid #d4d4d8;font-family:monospace;">${p.lengthMm} × ${p.widthMm} mm</td>
@@ -77,7 +96,7 @@ export function formatForGsbCounterHtml(
       <p style="margin:4px 0 0;color:#52525b;font-size:13px;">Projet : <strong>${escapeHtml(config.projectName)}</strong> · Trait de scie : ${config.sawKerfMm} mm · Chants : ${config.edgeBanding}</p>
     </div>
     <div style="text-align:right;font-size:12px;">
-      <div><strong>${cost.boardsCount} panneaux</strong> estimés · <strong>${totalPieces} pièces</strong></div>
+      <div>${cost.cutToSize ? 'Découpe à la cote' : `<strong>${cost.boardsCount} panneau${cost.boardsCount > 1 ? 'x' : ''}</strong> estimé${cost.boardsCount > 1 ? 's' : ''}`} · <strong>${totalPieces} pièces</strong></div>
       <div>Estimation matière + coupe : <strong>${(cost.totalWoodEur + cost.cutServiceEur).toFixed(2)} € TTC</strong></div>
     </div>
   </div>
@@ -93,7 +112,7 @@ export function formatForGsbCounterHtml(
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
-  </table>
+  </table>${onStockHtml}${grainHtml}
   <p style="margin-top:14px;font-size:11px;color:#52525b;">Note au scieur : respecter le fil du bois sur la dimension « L » pour les joues et façades visibles. Vérifier le sens de placage des chants.</p>
 </body>
 </html>`;

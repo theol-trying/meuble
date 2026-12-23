@@ -7,7 +7,14 @@ import {
   resolveAssemblyMethod,
   type CheekMachining,
 } from './assembly.ts';
-import { analyzeGuillotine, isUsableOffcut, packGuillotine, type PackBinSpec, type PackItem } from './guillotine.ts';
+import {
+  analyzeGuillotine,
+  isUsableOffcut,
+  packGuillotine,
+  type GRect,
+  type PackBinSpec,
+  type PackItem,
+} from './guillotine.ts';
 import { HINGE_CUP_AXIS_MM, hingeOffsetsMm } from './hinges.ts';
 import { MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { expandStockForMaterial, type OffcutStockItem } from './offcuts.ts';
@@ -41,6 +48,16 @@ export interface NestingOptions {
 export function isMaterialGrained(materialId: MaterialId): boolean {
   const mat = MATERIALS_CATALOG[materialId];
   return mat.pattern !== 'matte_solid';
+}
+
+/** Façade veinée : elle peut se débiter d'un seul tenant avec les autres façades de sa ligne de débit. */
+export function isContinuousGrainCandidate(p: { zone: Zone; materialId: MaterialId }): boolean {
+  return p.zone === 'front' && isMaterialGrained(p.materialId);
+}
+
+/** Repères des façades réellement débitées d'un seul tenant sur ce calepinage. */
+export function continuousGrainCodes(boards: BoardLayout[]): Set<string> {
+  return new Set(boards.flatMap((b) => b.pieces.filter((p) => p.grainMatchGroup).map((p) => p.code)));
 }
 
 export function getPlacedDimensions(piece: Pick<PlacedCutPiece, 'lengthMm' | 'widthMm' | 'rotated'>) {
@@ -87,6 +104,7 @@ interface ExpandablePiece {
   heightAlongLength?: boolean;
   hingeSide?: CutPiece['hingeSide'];
   cheek?: CheekMachining;
+  continuousGrain: boolean;
 }
 
 /** Pièces posées d'un seul tenant : une pièce seule, ou les façades d'un module à veinage continu. */
@@ -141,7 +159,6 @@ function toPlaced(
  */
 function buildUnits(
   items: ExpandablePiece[],
-  continuousFronts: boolean,
   kerf: number,
   boardLengthMm: number,
   boardWidthMm: number,
@@ -152,12 +169,10 @@ function buildUnits(
     h: piece.widthMm,
     canRotate: !piece.grainLocked,
   });
-  if (!continuousFronts) return items.map(single);
-
   const units: NestUnit[] = [];
   const rows = new Map<number, ExpandablePiece[]>();
   for (const piece of items) {
-    if (piece.zone !== 'front' || !isMaterialGrained(piece.materialId)) {
+    if (!piece.continuousGrain || !isContinuousGrainCandidate(piece)) {
       units.push(single(piece));
       continue;
     }
@@ -232,8 +247,7 @@ function nestGroup(
   const { materialId, thicknessMm } = items[0];
   const materialName = MATERIALS_CATALOG[materialId].name;
   const kerf = Math.max(0, config.sawKerfMm);
-  const continuous = config.continuousGrainFronts === true;
-  const units = buildUnits(items, continuous, kerf, boardLengthMm, boardWidthMm);
+  const units = buildUnits(items, kerf, boardLengthMm, boardWidthMm);
   const packItems: PackItem[] = units.map((u, id) => ({ id, w: u.w, h: u.h, canRotate: u.canRotate }));
   const stockUnits = expandStockForMaterial(stockItems, materialId, thicknessMm);
   const stockSpecs: PackBinSpec[] = stockUnits.map((s, ref) => ({
@@ -304,8 +318,12 @@ function analyzeBoard(board: BoardLayout, kerfMm: number) {
 
 /** Chutes réutilisables d'un panneau (au moins 250 × 80 mm, trait de scie déduit), les plus grandes d'abord. */
 export function computeBoardOffcuts(board: BoardLayout, kerfMm: number): BoardOffcut[] {
-  return analyzeBoard(board, kerfMm)
-    .freeRects.map((r) => ({
+  return usableOffcuts(analyzeBoard(board, kerfMm).freeRects);
+}
+
+function usableOffcuts(freeRects: GRect[]): BoardOffcut[] {
+  return freeRects
+    .map((r) => ({
       xMm: Math.round(r.x * 10) / 10,
       yMm: Math.round(r.y * 10) / 10,
       lengthMm: Math.floor(r.w + 1e-6),
@@ -361,6 +379,7 @@ export function computeInteractiveNesting(
         heightAlongLength: row.heightAlongLength,
         hingeSide: row.hingeSide,
         cheek: row.cheek,
+        continuousGrain: row.continuousGrain ?? config.continuousGrainFronts === true,
       });
     }
   });
@@ -391,9 +410,11 @@ export function computeInteractiveNesting(
 
   // Apply manual drag / move / rotate overrides while validating collisions and bounds
   const allPieces = boards.flatMap((b) => b.pieces);
+  const brokenGroups = new Set<string>();
   for (const piece of allPieces) {
     const ov = options.overrides[piece.uid];
     if (!ov) continue;
+    if (piece.grainMatchGroup) brokenGroups.add(piece.grainMatchGroup);
     piece.rotated = piece.grainLocked ? false : ov.rotated;
     piece.xMm = Math.max(0, Math.round(ov.xMm));
     piece.yMm = Math.max(0, Math.round(ov.yMm));
@@ -414,6 +435,14 @@ export function computeInteractiveNesting(
       targetBoard.pieces.push(piece);
     }
   }
+
+  // Façade déplacée à la main : son bloc n'est plus d'un seul tenant, le repère ≋ mentirait.
+  for (const piece of allPieces) {
+    if (piece.grainMatchGroup && brokenGroups.has(piece.grainMatchGroup)) delete piece.grainMatchGroup;
+  }
+
+  // En découpe à la cote, les chutes des panneaux restent chez le fournisseur.
+  const supplierKeepsOffcuts = supplier.pricingMode === 'cut_to_size';
 
   // Recompute collisions, bounds, and board usage ratios
   const kerf = Math.max(0, config.sawKerfMm);
@@ -447,10 +476,52 @@ export function computeInteractiveNesting(
     const { zone, zones } = mainZone(board.pieces, board.zone);
     board.zone = zone;
     board.zones = zones;
-    board.offcuts = board.pieces.length > 0 ? computeBoardOffcuts(board, kerf) : [];
+    board.offcuts = [];
+    if (board.pieces.length > 0) {
+      const analysis = analyzeBoard(board, kerf);
+      board.guillotineFeasible = analysis.feasible;
+      if (board.fromStock || !supplierKeepsOffcuts) board.offcuts = usableOffcuts(analysis.freeRects);
+    }
   }
 
   return options.keepEmptyBoards ? boards : boards.filter((b) => b.pieces.length > 0);
+}
+
+/**
+ * Empreinte de tout ce qui fixe le calepinage automatique (pièces, formats de panneau, trait de scie, fil,
+ * chutes en stock). Des déplacements faits à la main ne valent que pour l'empreinte où ils ont été faits.
+ */
+export function nestingInputSignature(
+  config: FurnitureConfig,
+  cutList: CutPiece[],
+  supplier: SupplierProfile,
+  grainLockByZone: Record<Zone, boolean>,
+  offcutStock: OffcutStockItem[] = [],
+): string {
+  const materials = new Set(cutList.map((p) => p.materialId));
+  const lots = new Set(cutList.map((p) => `${p.materialId}|${p.thicknessMm}`));
+  const formats = [...materials].map((id) => {
+    const offer = supplier.offers[id] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[id];
+    return `${id}:${offer.boardLengthMm}x${offer.boardWidthMm}`;
+  });
+  const stock = offcutStock
+    .filter((it) => lots.has(`${it.materialId}|${it.thicknessMm}`))
+    .map((it) => `${it.materialId}:${it.thicknessMm}:${it.lengthMm}x${it.widthMm}*${it.qty}`)
+    .sort();
+  return JSON.stringify([
+    cutList.map((p) => `${p.code}*${p.qty}:${p.lengthMm}x${p.widthMm}x${p.thicknessMm}:${p.materialId}:${p.zone}`),
+    formats,
+    config.sawKerfMm,
+    config.continuousGrainFronts === true,
+    ZONES.map((z) => grainLockByZone[z]),
+    stock,
+  ]);
+}
+
+/** Question posée avant d'exporter un plan où des pièces se chevauchent ou sortent du panneau. */
+export function nestingCollisionWarning(pieceCount: number): string {
+  const many = pieceCount > 1;
+  return `${pieceCount} pièce${many ? 's' : ''} se chevauche${many ? 'nt' : ''} ou dépasse${many ? 'nt' : ''} du panneau sur le calepinage : ce plan ne peut pas être débité tel quel. Exporter quand même ?`;
 }
 
 interface BoardPoint {

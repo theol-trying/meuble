@@ -4,7 +4,8 @@
 import { formatForBoutiqueDuBois, formatForIlicut, formatForTosize } from './assistantExport.ts';
 import { buildCutList, calculateProjectCost, computeHardwareBom, createDefaultConfig } from './engine.ts';
 import { csvCell, escapeHtml } from './escape.ts';
-import { computeInteractiveNesting, isMaterialGrained } from './nesting.ts';
+import { computeInteractiveNesting, continuousGrainCodes, estimateBoardCuts } from './nesting.ts';
+import { listPieceCodes } from './offcuts.ts';
 import type {
   BoardLayout,
   CostBreakdown,
@@ -143,12 +144,6 @@ function nestAndPrice(
   return { boards: layout, cost: calculateProjectCost(config, pieces, supplier, undefined, layout) };
 }
 
-/** La pièce doit-elle rester dans le fil ? Même règle que le calepinage d'un projet seul :
- * verrou de sa propre zone et matériau veiné. */
-function isGrainLocked(piece: CutPiece, lock: GrainLockByZone): boolean {
-  return lock[piece.zone] && isMaterialGrained(piece.materialId);
-}
-
 const boardKey = (b: { materialId: MaterialId; thicknessMm: number }) => `${b.materialId}|${b.thicknessMm}`;
 
 function wastePercentOf(boards: BoardLayout[]): number {
@@ -184,17 +179,17 @@ export function buildGroupedOrder(
   const prefixByCode = new Map(allPieces.map((p) => [p.code, p.projectPrefix]));
 
   // 2. Calepinage commun : les pièces d'un même matériau et d'une même épaisseur partagent les
-  // panneaux, quel que soit leur meuble ou leur zone. Les pièces tenues dans le fil passent dans le
-  // lot « visible » (fil bloqué), les autres dans le lot « hidden » (rotation permise).
+  // panneaux, quel que soit leur meuble ou leur zone. Chaque pièce garde le fil de sa zone et le veinage
+  // continu demandé par son propre projet.
   const synthetic: FurnitureConfig = { ...(entries[0]?.config ?? createDefaultConfig()), sawKerfMm: kerfMm };
   const nestingInput: CutPiece[] = entries.flatMap((e) =>
-    e.pieces.map((p) => ({ ...p, zone: isGrainLocked(p, lock) ? ('visible' as const) : ('hidden' as const) })),
+    e.pieces.map((p) => ({ ...p, continuousGrain: e.config.continuousGrainFronts === true })),
   );
-  const commonLock: GrainLockByZone = { visible: true, front: true, hidden: false };
-  const merged = nestAndPrice(synthetic, nestingInput, supplier, commonLock);
+  const merged = nestAndPrice(synthetic, nestingInput, supplier, lock);
 
-  // 3. Par matériau, on garde le calepinage commun s'il n'utilise pas plus de panneaux que les
-  // meubles commandés séparément (garantit groupé ≤ séparé, quel que soit l'algorithme).
+  // 3. Par matériau, on garde le calepinage commun s'il prend moins de panneaux que les meubles commandés
+  // séparément ou, à nombre égal, pas plus de coupes (garantit groupé ≤ séparé, quel que soit l'algorithme).
+  const cutsOf = (list: BoardLayout[]) => list.reduce((acc, b) => acc + estimateBoardCuts(b, kerfMm), 0);
   const keys: string[] = [];
   for (const p of allPieces) {
     const key = boardKey(p);
@@ -205,7 +200,8 @@ export function buildGroupedOrder(
   for (const key of keys) {
     const common = merged.boards.filter((b) => boardKey(b) === key);
     const apart = entries.flatMap((e) => e.alone.boards.filter((b) => boardKey(b) === key));
-    const shared = common.length <= apart.length;
+    const shared =
+      common.length < apart.length || (common.length === apart.length && cutsOf(common) <= cutsOf(apart));
     const kept = shared ? common : apart;
     chosen.push(...kept);
     const ref = kept[0] ?? common[0] ?? apart[0];
@@ -235,7 +231,7 @@ export function buildGroupedOrder(
       projectPrefixes: [...prefixes].sort((a, z) => a.length - z.length || a.localeCompare(z)),
     };
   });
-  const groupedCost = nestAndPrice(synthetic, nestingInput, supplier, commonLock, boards).cost;
+  const groupedCost = nestAndPrice(synthetic, nestingInput, supplier, lock, boards).cost;
 
   // 4. Chants, quincaillerie et finition restent propres à chaque meuble : on additionne.
   const sum = (pick: (c: CostBreakdown) => number) => round2(entries.reduce((acc, e) => acc + pick(e.alone.cost), 0));
@@ -415,11 +411,18 @@ export function buildGroupedCounterHtml(order: GroupedOrder): string {
       </tr>`,
     )
     .join('');
+  const grainCodes = continuousGrainCodes(order.boards);
+  const grainRows = order.pieces.filter((p) => grainCodes.has(p.code));
+  const grainHtml =
+    grainRows.length > 0
+      ? `
+  <p style="margin-top:14px;font-size:12px;"><strong>≋ Veinage continu</strong> : façades à débiter d'un seul tenant, côte à côte et dans l'ordre — ${escapeHtml(listPieceCodes(grainRows))}.</p>`
+      : '';
   const rowsHtml = order.pieces
     .map(
       (p) => `
       <tr>
-        <td style="${CELL}font-family:monospace;font-weight:bold;">${escapeHtml(p.code)}</td>
+        <td style="${CELL}font-family:monospace;font-weight:bold;">${escapeHtml(p.code)}${grainCodes.has(p.code) ? ' ≋' : ''}</td>
         <td style="${CELL}">${escapeHtml(p.partName)}<br/><small style="color:#71717a;">${escapeHtml(p.projectLabel)} · ${escapeHtml(p.moduleName)}</small></td>
         <td style="${CELL}">${escapeHtml(p.materialName)} (${p.thicknessMm} mm)</td>
         <td style="${CELL}font-family:monospace;">${p.lengthMm} × ${p.widthMm} mm</td>
@@ -444,7 +447,7 @@ export function buildGroupedCounterHtml(order: GroupedOrder): string {
       const items = [...counts.entries()]
         .map(
           ([code, c]) =>
-            `<li><strong style="font-family:monospace;">${escapeHtml(code)}</strong> ${escapeHtml(c.label)} — ${c.dims} mm${c.qty > 1 ? ` × ${c.qty}` : ''}${c.oversized ? ' <strong style="color:#b91c1c;">(dépasse du panneau)</strong>' : ''}</li>`,
+            `<li><strong style="font-family:monospace;">${escapeHtml(code)}${grainCodes.has(code) ? ' ≋' : ''}</strong> ${escapeHtml(c.label)} — ${c.dims} mm${c.qty > 1 ? ` × ${c.qty}` : ''}${c.oversized ? ' <strong style="color:#b91c1c;">(dépasse du panneau)</strong>' : ''}</li>`,
         )
         .join('');
       const mixed = b.projectPrefixes.length > 1 ? ' · <strong>partagé</strong>' : '';
@@ -498,7 +501,7 @@ export function buildGroupedCounterHtml(order: GroupedOrder): string {
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
-  </table>
+  </table>${grainHtml}
   <p style="margin-top:14px;font-size:11px;color:#52525b;">Note au scieur : la lettre en tête du repère indique le meuble (A-, B-…). Respecter le fil du bois sur la dimension « L » pour les joues et façades visibles.</p>
 </body>
 </html>`;

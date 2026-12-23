@@ -3,6 +3,7 @@ import { Archive, Download, FileCode2, FileJson, Printer, QrCode, Wrench } from 
 import { computeHardwareBom, getMainLinearWidthMm, mountedDimensionsMm } from '../core/engine';
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from '../core/materials';
 import { computeInteractiveNesting } from '../core/nesting';
+import { buildCutlistCsv } from '../core/zipExport';
 import {
   buildWorkshopLabels,
   encodeQrMatrix,
@@ -80,51 +81,11 @@ export function CutlistAndNoticeSection({
       ? HARDWARE_SUPPLIERS_CATALOG[config.selectedHardwareSupplier]
       : null;
 
-  const downloadCsvOrder = () => {
-    const pieceHeader = [
-      'Section',
-      'Repere',
-      'Compartiment',
-      'Designation',
-      'Materiau',
-      'Quantite',
-      'Longueur_mm',
-      'Largeur_mm',
-      'Epaisseur_mm',
-      'Chants_m',
-      'Remarque',
-    ];
-    const pieceRows = cutList.map((r) => [
-      'PANNEAU',
-      r.code,
-      `"${r.moduleName}"`,
-      `"${r.partName}"`,
-      `"${r.materialName}"`,
-      r.qty,
-      r.lengthMm,
-      r.widthMm,
-      r.thicknessMm,
-      r.edgeBandingMeters.toFixed(2),
-      `"${r.note}"`,
-    ]);
-    const hwRows = bom.items.map((item) => [
-      'QUINCAILLERIE',
-      item.id.toUpperCase(),
-      hwSupplier ? `"${hwSupplier.name}"` : `"${woodSupplier.name}"`,
-      `"${item.label}"`,
-      `"${item.spec}"`,
-      item.qty,
-      '-',
-      '-',
-      '-',
-      '-',
-      `"Unite: ${item.unit}"`,
-    ]);
+  const stockBoardsCount = (nestingBoards ?? []).filter((b) => b.fromStock).length;
 
-    const csv = [pieceHeader.join(';'), ...pieceRows.map((r) => r.join(';')), ...hwRows.map((r) => r.join(';'))].join(
-      '\n',
-    );
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const downloadCsvOrder = () => {
+    const csv = buildCutlistCsv(cutList, config, cost, nestingBoards, (hwSupplier ?? woodSupplier).name);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     triggerBlobDownload(blob, `commande-decoupe-${totalW}mm.csv`);
   };
 
@@ -241,7 +202,7 @@ export function CutlistAndNoticeSection({
     {
       num: '01',
       title: joinery.title,
-      piecesUsed: `${bom.totalCutPieces} pièces issues de ${bom.totalBoards} panneau(x) (${sideCodes}…)`,
+      piecesUsed: `${bom.totalCutPieces} pièces issues de ${bom.totalBoards} panneau${bom.totalBoards > 1 ? 'x' : ''}${stockBoardsCount > 0 ? ` et ${stockBoardsCount} chute${stockBoardsCount > 1 ? 's' : ''} en stock` : ''} (${sideCodes}…)`,
       hardwareUsed: joinery.hardwareUsed,
       body: `Identifiez et classez chaque pièce par repère : structure visible en ${visMat.name} (${config.visibleThicknessMm} mm), façades en ${frontMat.name} (${config.frontThicknessMm} mm) et zones internes en ${hidMat.name} (${config.hiddenThicknessMm} mm). ${joinery.drillingSentence}`,
       tip: joinery.tip,
@@ -391,7 +352,8 @@ export function CutlistAndNoticeSection({
             </div>
             <h2 className="text-xl lg:text-2xl font-bold text-zinc-900 dark:text-zinc-50 mt-0.5">
               Liste de découpe &amp; commande ({bom.totalCutPieces} pièces · {bom.totalBoards} panneau
-              {bom.totalBoards > 1 ? 'x' : ''})
+              {bom.totalBoards > 1 ? 'x' : ''}
+              {stockBoardsCount > 0 ? ` + ${stockBoardsCount} chute${stockBoardsCount > 1 ? 's' : ''} en stock` : ''})
             </h2>
           </div>
 
@@ -536,6 +498,11 @@ export function CutlistAndNoticeSection({
                     <span className="font-mono font-bold text-zinc-900 dark:text-zinc-100 tabular-nums shrink-0">×{pan.count}</span>
                   </div>
                 ))}
+                {stockBoardsCount > 0 && (
+                  <div className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                    + {stockBoardsCount} chute{stockBoardsCount > 1 ? 's' : ''} de votre stock (voir le calepinage)
+                  </div>
+                )}
                 <div className="text-[11px] text-zinc-500 dark:text-zinc-400 pt-0.5">
                   Fournisseur panneaux : <strong className="text-zinc-800 dark:text-zinc-200">{woodSupplier.name}</strong>
                 </div>
@@ -677,7 +644,7 @@ export function CutlistAndNoticeSection({
                     {lbl.uid}
                   </span>
                   <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
-                    Pan. #{lbl.boardNumber}
+                    {lbl.fromStock ? 'Chute' : 'Pan.'} #{lbl.boardNumber}
                   </span>
                   {lbl.bevelNote && (
                     <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">

@@ -26,7 +26,7 @@ export async function openApp(page: Page, options: { config?: FurnitureConfig; d
     [STORAGE_KEYS, config ?? null, dark ?? false] as const,
   );
   await page.goto(url);
-  await expect(page.getByTestId('three-viewport').locator('canvas')).toBeVisible();
+  await expect(page.getByTestId('three-viewport').locator('canvas')).toBeVisible({ timeout: 30_000 });
 }
 
 export const openTab = (page: Page, id: 'studio' | 'suppliers' | 'nesting' | 'docs') =>

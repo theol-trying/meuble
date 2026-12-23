@@ -18,7 +18,9 @@ import {
   generateNestingGcode,
   generateNestingSvg,
   getPlacedDimensions,
+  isContinuousGrainCandidate,
   isMaterialGrained,
+  nestingCollisionWarning,
   nestingDxfLayers,
   placedPieceOutline,
 } from '../core/nesting';
@@ -55,6 +57,8 @@ interface InteractiveNestingBoardProps {
   onToggleGrainLock: (zone: 'visible' | 'front' | 'hidden') => void;
   overrides: Record<string, ManualPieceOverride>;
   onChangeOverrides: (updater: (prev: Record<string, ManualPieceOverride>) => Record<string, ManualPieceOverride>) => void;
+  /** Déplacements manuels mis de côté parce que le plan a changé depuis. */
+  staleMoveCount?: number;
   readOnly?: boolean;
   /** Bascule l'option « veinage continu des façades » de la configuration. */
   onToggleContinuousGrain?: () => void;
@@ -72,6 +76,7 @@ export function InteractiveNestingBoard({
   onToggleGrainLock,
   overrides,
   onChangeOverrides,
+  staleMoveCount = 0,
   readOnly = false,
   onToggleContinuousGrain,
   offcutStock,
@@ -191,13 +196,18 @@ export function InteractiveNestingBoard({
     triggerBlobDownload(blob, `calepinage-cnc-${config.totalWidthMm}mm.svg`);
   };
 
+  /** Un plan impossible à débiter ne part pas à la machine sans confirmation. */
+  const confirmExport = () => collisionCount === 0 || window.confirm(nestingCollisionWarning(collisionCount));
+
   const handleExportDxf = () => {
+    if (!confirmExport()) return;
     const dxf = generateNestingDxf(usedBoards, config);
     const blob = new Blob([dxf], { type: 'application/dxf;charset=utf-8' });
     triggerBlobDownload(blob, `calepinage-cnc-${config.totalWidthMm}mm.dxf`);
   };
 
   const handleExportGcode = () => {
+    if (!confirmExport()) return;
     const nc = generateNestingGcode(usedBoards, config.sawKerfMm, config);
     const blob = new Blob([nc], { type: 'text/plain;charset=utf-8' });
     triggerBlobDownload(blob, `usinage-cnc-${config.totalWidthMm}mm.nc`);
@@ -325,6 +335,25 @@ export function InteractiveNestingBoard({
   const stockBoards = boards.filter((b) => b.fromStock);
   const continuousGrain = config.continuousGrainFronts === true;
   const frontGrained = isMaterialGrained(config.frontMaterialId);
+  const cutToSize = supplier.pricingMode === 'cut_to_size';
+
+  // Façades qui devraient se suivre : débitées d'un seul tenant (≋), séparées à la main, ou impossibles à grouper.
+  const grain = { linked: 0, split: [] as string[], tooBig: [] as string[] };
+  if (continuousGrain) {
+    const rows = new Map<string, PlacedCutPiece[]>();
+    for (const p of allPieces) {
+      if (!isContinuousGrainCandidate(p)) continue;
+      const row = rows.get(p.code);
+      if (row) row.push(p);
+      else rows.set(p.code, [p]);
+    }
+    for (const [code, row] of rows) {
+      if (row.length < 2) continue;
+      if (row.some((p) => p.grainMatchGroup)) grain.linked += 1;
+      else if (row.some((p) => overrides[p.uid])) grain.split.push(code);
+      else grain.tooBig.push(code);
+    }
+  }
 
   const renderBoard = (board: BoardLayout) => {
     const pct = Math.round(board.usedAreaRatio * 100);
@@ -333,6 +362,9 @@ export function InteractiveNestingBoard({
     const offcuts = board.offcuts ?? [];
     const isDropHighlight = hoverBoardIndex === board.boardIndex;
     const isEmpty = board.pieces.length === 0;
+    const boardHasError = board.pieces.some((p) => p.hasCollision || p.outOfBounds);
+    const keptBySupplier = cutToSize && !board.fromStock;
+    const noStraightCuts = board.guillotineFeasible === false && !boardHasError && !keptBySupplier;
     return (
       <div
         key={board.boardIndex}
@@ -486,12 +518,20 @@ export function InteractiveNestingBoard({
           </svg>
         </div>
         {/* Toujours une ligne : les panneaux du dessous ne sautent pas pendant un glisser. */}
-        <p className="text-[11px] font-mono text-emerald-800 dark:text-emerald-300">
+        <p
+          className={`text-[11px] font-mono ${
+            noStraightCuts ? 'text-amber-800 dark:text-amber-300' : 'text-emerald-800 dark:text-emerald-300'
+          }`}
+        >
           {isEmpty
             ? 'Panneau vidé : retiré du devis et des exports.'
-            : offcuts.length > 0
-              ? `Chutes réutilisables : ${offcuts.map((o) => `${o.lengthMm}×${o.widthMm}`).join(' · ')}`
-              : 'Aucune chute réutilisable'}
+            : noStraightCuts
+              ? 'Coupe impossible à la scie à panneaux : CNC ou scie plongeante'
+              : offcuts.length > 0
+                ? `Chutes réutilisables : ${offcuts.map((o) => `${o.lengthMm}×${o.widthMm}`).join(' · ')}`
+                : keptBySupplier
+                  ? 'Découpe à la cote : les chutes restent chez le fournisseur'
+                  : 'Aucune chute réutilisable'}
         </p>
       </div>
     );
@@ -674,7 +714,7 @@ export function InteractiveNestingBoard({
               onClick={onToggleContinuousGrain}
               title={
                 frontGrained
-                  ? 'Façades d’un même module (tiroirs empilés, vantaux d’une double porte) débitées côte à côte, dans leur ordre, pour que le fil se suive'
+                  ? 'Façades d’un même module (tiroirs empilés, vantaux d’une double porte ou coulissants) débitées côte à côte, dans leur ordre, pour que le fil se suive'
                   : 'Matériau de façade sans veinage'
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
@@ -708,6 +748,18 @@ export function InteractiveNestingBoard({
             : 'Aucun chevauchement'}
         </div>
       </div>
+
+      {staleMoveCount > 0 && !readOnly && (
+        <p
+          role="status"
+          data-testid="nesting-stale-moves"
+          className="text-xs rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 px-3 py-2"
+        >
+          Plan recalculé, car le meuble, le fournisseur, le fil ou le stock a changé :{' '}
+          {staleMoveCount > 1 ? `vos ${staleMoveCount} déplacements manuels sont mis` : 'votre déplacement manuel est mis'} de
+          côté. Revenir au réglage précédent les retrouve.
+        </p>
+      )}
 
       {/* Selected piece precision inspector : sa place est réservée, les panneaux ne descendent pas à la sélection. */}
       {!selectedPiece && (
@@ -822,13 +874,24 @@ export function InteractiveNestingBoard({
         </div>
       )}
 
-      {continuousGrain && frontGrained && (
+      {grain.linked > 0 && (
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
           ≋ : façades débitées d’un seul tenant (veinage continu), à couper dans l’ordre du plan.
         </p>
       )}
+      {grain.tooBig.length > 0 && (
+        <p className="text-[11px] text-amber-800 dark:text-amber-300" data-testid="continuous-grain-impossible">
+          Veinage continu impossible pour {grain.tooBig.join(', ')} : le bloc dépasse le panneau de ce fournisseur
+          (façades débitées séparément).
+        </p>
+      )}
+      {grain.split.length > 0 && (
+        <p className="text-[11px] text-amber-800 dark:text-amber-300">
+          Veinage continu interrompu par vos déplacements : {grain.split.join(', ')}.
+        </p>
+      )}
 
-      {offcutStock && !readOnly && <OffcutStockPanel controller={offcutStock} boards={usedBoards} />}
+      {offcutStock && !readOnly && <OffcutStockPanel controller={offcutStock} boards={usedBoards} cutToSize={cutToSize} />}
     </div>
   );
 }

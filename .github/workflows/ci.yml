@@ -30,3 +30,30 @@ jobs:
         run: npm test
       - name: Build de production
         run: npm run build
+
+  e2e:
+    name: Tests dans le navigateur
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Chromium de Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Build de production
+        run: npm run build
+      - name: Parcours dans un vrai navigateur
+        run: npm run test:e2e
+      - name: Rapport en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

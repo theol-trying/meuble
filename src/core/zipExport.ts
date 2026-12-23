@@ -7,7 +7,8 @@ import {
 import { assemblyEstimateHtml, estimateAssembly } from './assemblyEstimate.ts';
 import { generateAllDrillingTemplatePages } from './drilling.ts';
 import { computeConsumablesBom, computeHardwareBom } from './engine.ts';
-import { generateNestingDxf, generateNestingGcode, generateNestingSvg } from './nesting.ts';
+import { continuousGrainCodes, generateNestingDxf, generateNestingGcode, generateNestingSvg } from './nesting.ts';
+import { listPieceCodes, splitCutListByStock } from './offcuts.ts';
 import type { BoardLayout, CostBreakdown, CutPiece, FurnitureConfig } from './types.ts';
 import { buildWorkshopLabels, generateWorkshopLabelsHtml } from './workshopLabels.ts';
 import { csvCell, escapeHtml } from './escape.ts';
@@ -124,8 +125,21 @@ export function buildCutlistCsv(
   config: FurnitureConfig,
   cost: CostBreakdown,
   nestingBoards: BoardLayout[] = [],
+  /** Colonne « Compartiment » de la quincaillerie : enseigne où l'acheter. */
+  hardwareSource = 'ATELIER',
 ): string {
   const bom = computeHardwareBom(config, cutList, cost);
+  // Liste d'atelier : toutes les pièces, celles à prendre dans les chutes en stock étant signalées.
+  const onStockQty = new Map<CutPiece, number>();
+  const { onStock } = splitCutListByStock(cutList, nestingBoards);
+  for (const p of onStock) {
+    const row = cutList.find((r) => r.code === p.code && !onStockQty.has(r));
+    if (row) onStockQty.set(row, p.qty);
+  }
+  const noteOf = (r: CutPiece) => {
+    const qty = onStockQty.get(r);
+    return qty ? `${r.note} — ${qty === r.qty ? 'dans vos chutes en stock' : `dont ${qty} dans vos chutes en stock`}` : r.note;
+  };
   const header = 'Section;Repere;Compartiment;Designation;Materiau;Quantite;Longueur_mm;Largeur_mm;Epaisseur_mm;Chants_m;Remarque';
   const pieceRows = cutList.map((r) =>
     [
@@ -139,14 +153,14 @@ export function buildCutlistCsv(
       r.widthMm,
       r.thicknessMm,
       r.edgeBandingMeters.toFixed(2),
-      csvCell(r.note),
+      csvCell(noteOf(r)),
     ].join(';'),
   );
   const hwRows = bom.items.map((item) =>
     [
       'QUINCAILLERIE',
       item.id.toUpperCase(),
-      'ATELIER',
+      csvCell(hardwareSource),
       csvCell(item.label),
       csvCell(item.spec),
       item.qty,
@@ -178,7 +192,7 @@ export function buildCutlistCsv(
   return '\uFEFF' + [header, ...pieceRows, ...hwRows, ...offcutRows].join('\n');
 }
 
-function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], cost: CostBreakdown): string {
+function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], cost: CostBreakdown, onStock: CutPiece[]): string {
   const bom = computeHardwareBom(config, cutList, cost);
   const consumables = computeConsumablesBom(config, cutList, cost);
   const estimate = estimateAssembly(config, cutList, { surfaceM2: consumables.finishSurfaceM2, coats: consumables.finishCoats });
@@ -191,7 +205,8 @@ function buildNoticeSummaryHtml(config: FurnitureConfig, cutList: CutPiece[], co
 <head><meta charset="utf-8" /><title>Notice Atelier — ${escapeHtml(config.projectName)}</title></head>
 <body style="font-family:system-ui,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;color:#18181b;">
   <h1 style="margin:0 0 6px;">Notice &amp; Inventaire Atelier — ${escapeHtml(config.projectName)}</h1>
-  <p style="color:#52525b;font-size:13px;">${bom.totalBoards} panneaux · ${bom.totalCutPieces} pièces · Masse estimée ${cost.estimatedWeightKg} kg · Total estimé ${cost.totalProjectEur.toFixed(2)} € TTC</p>
+  <p style="color:#52525b;font-size:13px;">${bom.totalBoards} panneau${bom.totalBoards > 1 ? 'x' : ''} à acheter · ${bom.totalCutPieces} pièces · Masse estimée ${cost.estimatedWeightKg} kg · Total estimé ${cost.totalProjectEur.toFixed(2)} € TTC</p>
+  ${onStock.length > 0 ? `<p style="font-size:13px;"><strong>À débiter dans vos chutes en stock :</strong> ${escapeHtml(listPieceCodes(onStock))}</p>` : ''}
   ${assemblyEstimateHtml(estimate)}
   <h2>Outillage requis</h2>
   <ul>${toolsHtml}</ul>
@@ -216,19 +231,21 @@ export function buildCompleteProjectZip(params: {
 }): Uint8Array {
   const { config, cutList, cost, nestingBoards, supplierName, shareBaseUrl } = params;
   const labels = buildWorkshopLabels(config, cutList, nestingBoards, shareBaseUrl);
+  // Bons fournisseur : seulement ce qui s'achète, pas les pièces prises sur les chutes en stock.
+  const { toOrder, onStock } = splitCutListByStock(cutList, nestingBoards);
   const bookletPages = generateAllDrillingTemplatePages(config);
 
   const entries: ZipEntryInput[] = [
-    { path: '01-Notice-Montage-Quincaillerie.html', content: buildNoticeSummaryHtml(config, cutList, cost) },
-    { path: '02-Bon-Comptoir-GSB.html', content: formatForGsbCounterHtml(config, cutList, cost, supplierName) },
+    { path: '01-Notice-Montage-Quincaillerie.html', content: buildNoticeSummaryHtml(config, cutList, cost, onStock) },
+    { path: '02-Bon-Comptoir-GSB.html', content: formatForGsbCounterHtml(config, toOrder, cost, supplierName, onStock, continuousGrainCodes(nestingBoards)) },
     { path: '03-Liste-Decoupe.csv', content: buildCutlistCsv(cutList, config, cost, nestingBoards) },
     { path: '04-Calepinage-CNC-Calques.dxf', content: generateNestingDxf(nestingBoards, config) },
     { path: '05-Usinage-CNC-3Axes.nc', content: generateNestingGcode(nestingBoards, config.sawKerfMm, config) },
     { path: '06-Etiquettes-Atelier-QR.html', content: generateWorkshopLabelsHtml(config, labels) },
     { path: '07-Calepinage-CNC.svg', content: generateNestingSvg(nestingBoards, config.sawKerfMm) },
-    { path: '08-commande-gsb/ilicut-import.csv', content: formatForIlicut(cutList, config) },
-    { path: '08-commande-gsb/tosize-liste.txt', content: formatForTosize(cutList, config) },
-    { path: '08-commande-gsb/la-boutique-du-bois.txt', content: formatForBoutiqueDuBois(cutList, config) },
+    { path: '08-commande-gsb/ilicut-import.csv', content: formatForIlicut(toOrder, config) },
+    { path: '08-commande-gsb/tosize-liste.txt', content: formatForTosize(toOrder, config) },
+    { path: '08-commande-gsb/la-boutique-du-bois.txt', content: formatForBoutiqueDuBois(toOrder, config) },
     { path: '10-configuration-projet.json', content: JSON.stringify(config, null, 2) },
   ];
 

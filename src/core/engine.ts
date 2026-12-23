@@ -10,6 +10,7 @@ import {
 import { HARDWARE_SUPPLIERS_CATALOG, MATERIALS_CATALOG, SUPPLIERS_CATALOG } from './materials.ts';
 import { hingesPerDoor } from './hinges.ts';
 import { boardZoneShares, computeInteractiveNesting, estimateBoardCuts } from './nesting.ts';
+import { splitCutListByStock } from './offcuts.ts';
 import {
   DEFAULT_SLIDING_DOOR_KIT_EUR,
   SLIDING_LEAF_CODE,
@@ -1324,19 +1325,12 @@ export function calculateProjectCost(
   let cutServiceRaw = 0;
   const piecesCount = cutList.reduce((acc, p) => acc + p.qty, 0);
   const cutToSize = supplier.pricingMode === 'cut_to_size' && supplier.cutToSize ? supplier.cutToSize : null;
-  // Pièces posées sur une chute en stock : bois déjà payé, ni facturé ni découpé par l'enseigne.
-  const onStockByCode = new Map<string, number>();
-  for (const b of boards) {
-    if (!b.fromStock) continue;
-    for (const p of b.pieces) onStockByCode.set(p.code, (onStockByCode.get(p.code) ?? 0) + 1);
-  }
   if (cutToSize) {
     // Découpe à la cote : surface des pièces (minimum facturé par pièce) + part de chute + façonnage.
+    // Pièces posées sur une chute en stock : bois déjà payé, ni facturé ni découpé par l'enseigne.
     let billedPieces = 0;
-    for (const piece of cutList) {
-      const onStock = Math.min(piece.qty, onStockByCode.get(piece.code) ?? 0);
-      if (onStock > 0) onStockByCode.set(piece.code, (onStockByCode.get(piece.code) ?? 0) - onStock);
-      const qty = piece.qty - onStock;
+    for (const piece of splitCutListByStock(cutList, boards).toOrder) {
+      const { qty } = piece;
       billedPieces += qty;
       const offer = supplier.offers[piece.materialId] ?? SUPPLIERS_CATALOG.leroy_merlin.offers[piece.materialId];
       const areaM2 = Math.max(cutToSize.minPieceAreaM2, (piece.lengthMm * piece.widthMm) / 1_000_000);

@@ -4,6 +4,21 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
+// Nouvelle version publiée pendant que la page était ouverte : ses fichiers à empreinte ont changé de nom et
+// l'onglet demandé ne se charge plus. On recharge une fois (le meuble en cours est déjà enregistré).
+window.addEventListener('vite:preloadError', (event) => {
+  if (!navigator.onLine) return;
+  const key = 'atelier_modul_3d_reload_at';
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(key) ?? 0) < 60_000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+  } catch {
+    return; // sans mémoire du rechargement, on risquerait une boucle
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

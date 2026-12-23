@@ -29,7 +29,7 @@ import {
   validateConstraints,
 } from './core/engine';
 import { CATALOG_PRICE_BASIS_ISO, HARDWARE_SUPPLIERS_CATALOG } from './core/materials';
-import { computeInteractiveNesting } from './core/nesting';
+import { computeInteractiveNesting, nestingCollisionWarning, nestingInputSignature } from './core/nesting';
 import { normalizeConfig, normalizeSavedProject, withoutRoomPhoto } from './core/sanitize';
 import { createDefaultRoomContext, evaluateRoomCollisions } from './core/roomCollision';
 import type {
@@ -100,6 +100,20 @@ function TabFallback() {
 
 type WorkspaceTab = 'studio' | 'suppliers' | 'nesting' | 'docs';
 
+/** Projet auquel appartient le meuble affiché (null : jamais enregistré). */
+interface EditingSession {
+  projectId: string | null;
+}
+
+/** Déplacements faits à la main sur le calepinage, valables pour les seules pièces d'alors. */
+interface ManualNesting {
+  signature: string | null;
+  overrides: Record<string, ManualPieceOverride>;
+}
+
+const NO_OVERRIDES: Record<string, ManualPieceOverride> = {};
+const NO_MANUAL_NESTING: ManualNesting = { signature: null, overrides: NO_OVERRIDES };
+
 
 export default function App() {
   // Lien partagé ouvert en lecture seule (le meuble de l'atelier local reste intact).
@@ -166,7 +180,7 @@ export default function App() {
     front: true,
     hidden: false,
   });
-  const [nestingOverrides, setNestingOverrides] = useState<Record<string, ManualPieceOverride>>({});
+  const [manualNesting, setManualNesting] = useState<ManualNesting>(NO_MANUAL_NESTING);
   // Chutes en stock (navigateur uniquement), ignorées sur un partage en lecture seule
   const offcutStock = useOffcutStock();
   const nestingStock = isReadOnlyShare ? undefined : offcutStock.activeItems;
@@ -182,6 +196,19 @@ export default function App() {
   const hardwareSuppliers = HARDWARE_SUPPLIERS_CATALOG;
 
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  // Chaque version du meuble garde son projet : « Annuler » après avoir ouvert un projet revient aussi au
+  // projet d'avant, et « Enregistrer » n'écrase jamais le mauvais.
+  const sessionRef = useRef<EditingSession>({ projectId: null });
+  const sessionsRef = useRef(new WeakMap<FurnitureConfig, EditingSession>());
+  useEffect(() => {
+    const known = sessionsRef.current.get(config);
+    if (!known) {
+      sessionsRef.current.set(config, sessionRef.current);
+    } else if (known !== sessionRef.current) {
+      sessionRef.current = known;
+      setActiveProjectId(known.projectId);
+    }
+  }, [config]);
   const [libraryOpen, setLibraryOpen] = useState<boolean>(false);
   const [shareError, setShareError] = useState<{ message: string; canRetry: boolean } | null>(null);
   // Lien ?s= en cours d'ouverture ; 'waking' quand le serveur tarde (réveil sur l'offre gratuite de Render).
@@ -199,6 +226,15 @@ export default function App() {
       if (usdzUrl) URL.revokeObjectURL(usdzUrl);
     };
   }, [usdzUrl]);
+
+  // Lien autonome (#p=…) collé dans l'onglet déjà ouvert : seul le hash change, la page ne se recharge pas d'elle-même.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (readShareLocation(window.location).hashPayload) window.location.reload();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   // Ouverture d'un lien de partage : ?s=<id> (serveur), #p=<données> (autonome), ?share= / ?d= (anciens liens)
   useEffect(() => {
@@ -276,7 +312,7 @@ export default function App() {
       replaceConfig(snap.config);
       if (snap.roomContext) setRoomContext(snap.roomContext);
       setSelectedModuleId(snap.config.modules[0]?.id ?? 'mod-1');
-      setNestingOverrides({});
+      setManualNesting(NO_MANUAL_NESTING);
     };
 
     void load();
@@ -335,6 +371,23 @@ export default function App() {
     config.selectedHardwareSupplier !== 'same_as_wood'
       ? hardwareSuppliers[config.selectedHardwareSupplier]?.tariff
       : undefined;
+
+  // Déplacements manuels : appliqués seulement au plan sur lequel ils ont été faits. Si le meuble, le
+  // fournisseur, le fil ou le stock change, ils sont mis de côté ; « Annuler » les retrouve.
+  const nestingSignature = useMemo(
+    () => nestingInputSignature(config, cutList, activeSupplier, grainLockByZone, nestingStock),
+    [config, cutList, activeSupplier, grainLockByZone, nestingStock],
+  );
+  const nestingOverrides = manualNesting.signature === nestingSignature ? manualNesting.overrides : NO_OVERRIDES;
+  const staleMoveCount = manualNesting.signature === nestingSignature ? 0 : Object.keys(manualNesting.overrides).length;
+  const changeNestingOverrides = useCallback(
+    (updater: (prev: Record<string, ManualPieceOverride>) => Record<string, ManualPieceOverride>) =>
+      setManualNesting((prev) => ({
+        signature: nestingSignature,
+        overrides: updater(prev.signature === nestingSignature ? prev.overrides : NO_OVERRIDES),
+      })),
+    [nestingSignature],
+  );
 
   // Live CNC Nesting Layout -> Directly drives activeCost board counts (Price <-> CNC sync)
   // Le plan de travail garde les panneaux vidés à la main ; devis, exports et étiquettes les ignorent.
@@ -488,6 +541,26 @@ export default function App() {
     }
   };
 
+  /**
+   * Ouvre un autre meuble (projet, copie d'un partage) sans perdre celui en cours : il reste dans l'historique,
+   * avec son projet. Depuis un partage en lecture seule, c'est le meuble personnel mis de côté qui y revient.
+   */
+  const startSession = (next: FurnitureConfig, projectId: string | null) => {
+    if (isReadOnlyShare) {
+      const own = normalizeConfig(readJson(STORAGE_KEYS.config));
+      if (own) {
+        sessionsRef.current.set(own, sessionRef.current);
+        replaceConfig(own);
+      }
+    } else {
+      sessionsRef.current.set(config, sessionRef.current);
+    }
+    sessionRef.current = { projectId };
+    sessionsRef.current.set(next, sessionRef.current);
+    replaceConfig(next, true);
+    setActiveProjectId(projectId);
+  };
+
   // Bibliothèque de projets
   const handleSaveProject = (params: {
     id?: string;
@@ -516,11 +589,15 @@ export default function App() {
     };
     if (isReadOnlyShare) {
       // Enregistrer une copie d'un lien partagé fait sortir du mode lecture seule.
+      startSession(nextConfig, project.id);
       setSharedSnapshot(null);
       window.history.replaceState({}, '', window.location.pathname);
+    } else {
+      sessionRef.current.projectId = project.id;
+      sessionsRef.current.set(nextConfig, sessionRef.current);
+      replaceConfig(nextConfig);
+      setActiveProjectId(project.id);
     }
-    replaceConfig(nextConfig);
-    setActiveProjectId(project.id);
     library.saveProject(project);
     return project;
   };
@@ -533,19 +610,18 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname);
     }
     const cloned = structuredClone(proj.config);
-    replaceConfig(cloned, true);
+    startSession(cloned, proj.id.startsWith('preset-') ? null : proj.id);
     setSelectedModuleId(cloned.modules[0]?.id ?? 'mod-1');
-    setNestingOverrides({});
     setRoomContext((prev) => ({
       ...(proj.roomContext ? structuredClone(proj.roomContext) : createDefaultRoomContext()),
       // La photo de la session est conservée si le projet n'en a pas.
       photoDataUrl: proj.roomContext?.photoDataUrl ?? prev.photoDataUrl,
     }));
-    setActiveProjectId(proj.id.startsWith('preset-') ? null : proj.id);
   };
 
   const handleDeleteProject = (id: string) => {
     library.deleteProject(id);
+    if (sessionRef.current.projectId === id) sessionRef.current.projectId = null;
     if (activeProjectId === id) setActiveProjectId(null);
   };
 
@@ -580,9 +656,8 @@ export default function App() {
     if (!sharedSnapshot) return;
     const cloned = structuredClone(sharedSnapshot.config);
     cloned.projectName = `${cloned.projectName} (copie)`;
+    startSession(cloned, null);
     setSharedSnapshot(null);
-    setActiveProjectId(null);
-    replaceConfig(cloned);
     window.history.replaceState({}, '', window.location.pathname);
   };
 
@@ -598,6 +673,8 @@ export default function App() {
   const totalActualW = mounted.widthMm;
 
   const handleDownloadCompleteZip = useCallback(async () => {
+    const badPieces = nestingBoards.flatMap((b) => b.pieces).filter((p) => p.hasCollision || p.outOfBounds).length;
+    if (badPieces > 0 && !window.confirm(nestingCollisionWarning(badPieces))) return;
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
     const { buildCompleteProjectZip } = await import('./core/zipExport');
     const zipBytes = buildCompleteProjectZip({
@@ -981,7 +1058,6 @@ export default function App() {
                     const fresh = createDefaultConfig();
                     safeChangeConfig(() => fresh);
                     setSelectedModuleId(fresh.modules[0].id);
-                    setNestingOverrides({});
                   }}
                   aria-label="Réinitialiser la configuration"
                   title="Réinitialiser"
@@ -1072,7 +1148,8 @@ export default function App() {
                 setGrainLockByZone((prev) => ({ ...prev, [zone]: !prev[zone] }))
               }
               overrides={nestingOverrides}
-              onChangeOverrides={setNestingOverrides}
+              onChangeOverrides={changeNestingOverrides}
+              staleMoveCount={staleMoveCount}
               readOnly={isReadOnlyShare}
               onToggleContinuousGrain={() =>
                 safeChangeConfig((prev) => ({ ...prev, continuousGrainFronts: !prev.continuousGrainFronts }))
@@ -1090,6 +1167,7 @@ export default function App() {
             config={config}
             cutList={cutList}
             cost={activeCost}
+            nestingBoards={nestingBoards}
             supplierName={activeSupplier.name}
           />
           <CutlistAndNoticeSection
@@ -1144,6 +1222,7 @@ export default function App() {
         onImportProjects={library.importProjects}
         suppliers={suppliers}
         grainLockByZone={grainLockByZone}
+        stockActive={offcutStock.activeItems.length > 0}
       />
       </Suspense>
       )}
@@ -1157,6 +1236,8 @@ export default function App() {
         costA={activeCost}
         supplier={activeSupplier}
         hardwareTariff={activeHardwareOverride}
+        grainLockByZone={grainLockByZone}
+        offcutStock={nestingStock}
         onApplyVariantB={(next) => safeChangeConfig(() => next)}
         readOnly={isReadOnlyShare}
       />
